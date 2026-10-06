@@ -5,28 +5,28 @@
 // 1. Wish Data Array
 const wishData = [
   {
-    author: "For Nishu",
-    message: "Wishing you the best on your special day, Nishu."
+    author: "For Swikruti",
+    message: "Think about how easily things could have been different. We could have been dinosaurs roaming the Jurassic era, or maybe medieval companions where you ruled as Queen and I was your slightly clumsy knight. The odds of your exact lineage holding together is roughly 1 in 400 trillion. A massive thank-you to your parents, but the biggest thanks belongs to you, just for being who you are."
   },
   {
-    author: "For Nishu",
-    message: "May you and all your loved ones cherish in good health, well-being, and prosperity throughout the years to come."
+    author: "For Swikruti",
+    message: "I know the journey through your Master of Education demands immense patience, sharp intellect, and quiet resilience. Through every late night and unseen hurdle, you never stagnate—you just keep growing into an even stronger, better person."
   },
   {
-    author: "For Nishu",
-    message: "May you achieve all that you worked hard for."
+    author: "For Swikruti",
+    message: "You are the anchor who quietly checks in, making sure everyone around you is okay. You carry the weight of being a steady presence, protecting your friends just like you fiercely and lovingly take care of your little sister. You are, quite simply, a queen."
   },
   {
-    author: "For Nishu",
-    message: "May you find the love that stays forever with you. Forever blooming together."
+    author: "For Swikruti",
+    message: "But even queens need to rest. You spend so much of your life guiding others. My biggest hope is that you start taking care of yourself with that exact same boundless love and fierce protective energy you give to the rest of us."
   },
   {
-    author: "For Nishu",
-    message: "May your journey ahead be filled with moments of clarity, peace, and quiet victories that make it all worth it."
+    author: "For Swikruti",
+    message: "As you step forward into your future endeavors and cross the finish line for your M.Ed., know that I am rooting for you every single step of the way. Keep shining, give yourself grace. Take good care of yourself and all your loved ones."
   },
   {
-    author: "For Nishu",
-    message: "May you always find a reason to smile, even on the longest days. Enjoy the view along the way."
+    author: "For Swikruti",
+    message: "Know that you being here is nothing short of magic—literally 1-in-400-trillion odds. I hope you are being kind to yourself, appreciating all you have, and taking the time to give yourself credit for everything you've accomplished so far. Even the smallest of wins. :)"
   }
 ];
 
@@ -53,6 +53,8 @@ const nightFireflySpeeds = [];
 const butterflies = [];   // { group, wingL, wingR, phase, radius, speed, yBase }
 const birds = [];         // { group, phase, radius, yBase, speed }
 const pandas = [];        // { group, phase, speed, radius }
+const bunnies = [];       // { group, phase, speed, radius }
+const deers = [];         // { group, phase }
 
 // Night Mode State
 let isNightMode = false;
@@ -65,12 +67,13 @@ const fireworks = []; // Array of active firework particle systems
 let appState = 'INTRO_PHASE'; // 'INTRO_PHASE' | 'TREE_PHASE'
 let introStep = 0;
 const introTexts = [
-  "Out of all the people that have ever lived...",
-  "...and all that are alive, and all that will ever come,",
-  "you being here is a one-in-a-trillion odds.",
-  "For such a miracle you are.",
-  "Glad I am to share this time with you. Happy birthday, Nishu.",
-  "You have been around for 192,840 hours, 11,570,400 minutes, and 694,224,000 seconds... rounded to the nearest 24 hours, hehe. (I did not yet ask about which year you were born so I am assuming it to be 2004 hehe sorry)"
+  "Hey Swikruti... take a breath.",
+  "Leave the noise behind for a moment.",
+  "Exactly 8,035 days, 192,840 hours, and 694,224,000 seconds have led to right now.",
+  "Today is about celebrating who you've been...",
+  "...who you are...",
+  "...and everything you are becoming.",
+  "Happy 22nd Birthday."
 ];
 
 // Interaction and Camera Defaults
@@ -626,7 +629,7 @@ function spawnFoliage(tips) {
 function spawnWishOrbs(tips) {
   const orbColors = [0x2de8d8, 0x3bd6ff, 0xcffeff, 0x9be8ff, 0x7fffd4, 0x8ef6e4, 0x5ef0ff];
   const orbCount = wishData.length;
-  const baseOrbitRadius = isMobile ? 1.65 : 1.95;
+  const baseOrbitRadius = isMobile ? 1.85 : 2.25;
   const baseOrbitHeight = isMobile ? 0.58 : 0.68;
 
   wishData.forEach((wish, idx) => {
@@ -731,7 +734,7 @@ function buildSurroundings() {
   hCtx.font = 'bold 90px "Comic Sans MS", cursive';
   hCtx.textAlign = 'center';
   hCtx.textBaseline = 'middle';
-  hCtx.fillText("psst... took me 192,840 hours to find you in this trillion-to-one odds.", 512, 128);
+  hCtx.fillText("You are epic :)", 512, 128);
   
   const hiddenTex = new THREE.CanvasTexture(hiddenCanvas);
   hiddenTex.needsUpdate = true;
@@ -1653,86 +1656,218 @@ function spawnAnimals() {
     });
   }
 
-  // ── Pandas ──
+  // ── Pandas (Sitting & Eating Bamboo) ──
   const pandaWhite = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
   const pandaBlack = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9, flatShading: true });
+  const bambooMat = new THREE.MeshStandardMaterial({ color: 0x4f8f00, roughness: 0.7 });
 
-  const pandaCountLocal = isMobile ? 1 : 2;
-  // Use global pandas array
-  for (let p = 0; p < pandaCountLocal; p++) {
+  const createPanda = (scale) => {
     const group = new THREE.Group();
-
+    
     // Body
     const bodyGeo = new THREE.IcosahedronGeometry(0.45, 0);
     const body = new THREE.Mesh(bodyGeo, pandaWhite);
-    body.position.set(0, 0.6, 0);
+    body.position.set(0, 0.45, 0);
     group.add(body);
-
+    
     // Head
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0.15, 0.9, 0);
     const headGeo = new THREE.IcosahedronGeometry(0.35, 0);
     const head = new THREE.Mesh(headGeo, pandaWhite);
-    head.position.set(0.35, 1.05, 0);
-    group.add(head);
-
+    headGroup.add(head);
+    
     // Ears
     [-1, 1].forEach(side => {
       const earGeo = new THREE.IcosahedronGeometry(0.12, 0);
       const ear = new THREE.Mesh(earGeo, pandaBlack);
-      ear.position.set(0.3, 1.35, side * 0.25);
-      group.add(ear);
+      ear.position.set(0.0, 0.3, side * 0.25);
+      headGroup.add(ear);
     });
-
+    
     // Eyes
     [-1, 1].forEach(side => {
       const eyeGeo = new THREE.IcosahedronGeometry(0.06, 0);
       const eye = new THREE.Mesh(eyeGeo, pandaBlack);
-      eye.position.set(0.65, 1.15, side * 0.15);
-      // eye patch
+      eye.position.set(0.33, 0.05, side * 0.15);
+      
       const patchGeo = new THREE.IcosahedronGeometry(0.1, 0);
       const patch = new THREE.Mesh(patchGeo, pandaBlack);
       patch.scale.set(1, 0.8, 1);
-      patch.position.set(0.62, 1.1, side * 0.18);
+      patch.position.set(0.3, 0.0, side * 0.18);
       patch.rotation.x = side * 0.5;
-      group.add(eye, patch);
+      headGroup.add(eye, patch);
     });
-
+    
     // Nose
     const noseGeo = new THREE.IcosahedronGeometry(0.05, 0);
     const nose = new THREE.Mesh(noseGeo, pandaBlack);
-    nose.position.set(0.72, 1.0, 0);
-    group.add(nose);
+    nose.position.set(0.37, -0.1, 0);
+    headGroup.add(nose);
+    
+    group.add(headGroup);
+    group.userData.head = headGroup;
 
-    // Legs
-    const legPositions = [[0.2, 0.3, 0.25],[0.2, 0.3, -0.25],[-0.2, 0.3, 0.25],[-0.2, 0.3, -0.25]];
-    group.userData.legs = [];
-    legPositions.forEach(([lx, ly, lz]) => {
+    // Legs (Sitting posture)
+    [-1, 1].forEach(side => {
       const legGeo = new THREE.CylinderGeometry(0.1, 0.08, 0.4, 5);
       legGeo.translate(0, -0.2, 0);
       const leg = new THREE.Mesh(legGeo, pandaBlack);
-      leg.position.set(lx, ly + 0.2, lz);
+      leg.position.set(0.3, 0.2, side * 0.35);
+      leg.rotation.z = Math.PI / 2; // Pointing forward
+      leg.rotation.y = side * 0.5; // Splayed out
       group.add(leg);
-      group.userData.legs.push(leg);
     });
     
+    // Front legs holding bamboo
+    const armGeo = new THREE.CylinderGeometry(0.08, 0.06, 0.4, 5);
+    armGeo.translate(0, -0.2, 0);
+    
+    const leftArm = new THREE.Mesh(armGeo, pandaBlack);
+    leftArm.position.set(0.2, 0.6, 0.3);
+    leftArm.rotation.z = Math.PI / 3;
+    leftArm.rotation.x = -Math.PI / 4;
+    group.add(leftArm);
+
+    const rightArm = new THREE.Mesh(armGeo, pandaBlack);
+    rightArm.position.set(0.2, 0.6, -0.3);
+    rightArm.rotation.z = Math.PI / 3;
+    rightArm.rotation.x = Math.PI / 4;
+    group.add(rightArm);
+
+    // Bamboo stalk
+    const bambooGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.0, 5);
+    const bamboo = new THREE.Mesh(bambooGeo, bambooMat);
+    bamboo.position.set(0.4, 0.5, 0);
+    bamboo.rotation.x = Math.PI / 4;
+    bamboo.rotation.z = Math.PI / 6;
+    group.add(bamboo);
+    group.userData.bamboo = bamboo;
+
+    group.scale.setScalar(scale);
+    return group;
+  };
+
+  const mamaPanda = createPanda(1.1);
+  mamaPanda.position.set(2.5, -1.1, 3.5);
+  mamaPanda.rotation.y = -Math.PI / 4;
+  scene.add(mamaPanda);
+  pandas.push({ group: mamaPanda, phase: 0 });
+
+  const babyPanda = createPanda(0.55);
+  babyPanda.position.set(3.4, -1.1, 3.0);
+  babyPanda.rotation.y = -Math.PI / 2.5;
+  scene.add(babyPanda);
+  pandas.push({ group: babyPanda, phase: 2 });
+
+  // ── Bunnies (Stationary Grazing) ──
+  const bunnySpots = [[-3.5, 1.5], [-1.5, 4.0], [-5.0, 3.5]];
+  for (let b = 0; b < bunnySpots.length; b++) {
+    const group = new THREE.Group();
+
+    // Body
+    const bodyGeo = new THREE.IcosahedronGeometry(0.2, 0);
+    const body = new THREE.Mesh(bodyGeo, pandaWhite);
+    body.position.set(0, 0.2, 0);
+    group.add(body);
+
+    // Head Pivot
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0.15, 0.35, 0);
+    
+    const headGeo = new THREE.IcosahedronGeometry(0.15, 0);
+    const head = new THREE.Mesh(headGeo, pandaWhite);
+    headGroup.add(head);
+
+    // Ears
+    [-1, 1].forEach(side => {
+      const earGeo = new THREE.CylinderGeometry(0.02, 0.04, 0.2, 5);
+      earGeo.translate(0, 0.1, 0);
+      const ear = new THREE.Mesh(earGeo, pandaWhite);
+      ear.position.set(-0.05, 0.1, side * 0.08);
+      ear.rotation.z = -0.4;
+      ear.rotation.x = side * 0.2;
+      headGroup.add(ear);
+    });
+    group.add(headGroup);
+
     // Tail
-    const tailGeo = new THREE.IcosahedronGeometry(0.1, 0);
-    const tail = new THREE.Mesh(tailGeo, pandaBlack);
-    tail.position.set(-0.45, 0.5, 0);
+    const tailGeo = new THREE.IcosahedronGeometry(0.06, 0);
+    const tail = new THREE.Mesh(tailGeo, pandaWhite);
+    tail.position.set(-0.2, 0.15, 0);
     group.add(tail);
 
-    const angle = (p * Math.PI) + Math.random() * 0.5;
-    const radius = 3.5 + p * 1.5;
-    group.position.set(Math.cos(angle)*radius, -1.1, Math.sin(angle)*radius);
-    group.rotation.y = angle + Math.PI;
-    group.scale.setScalar(0.75);
+    group.position.set(bunnySpots[b][0], -1.1, bunnySpots[b][1]);
+    group.rotation.y = Math.random() * Math.PI * 2;
     scene.add(group);
 
-    pandas.push({
+    bunnies.push({
       group,
-      phase: Math.random() * Math.PI * 2,
-      angle,
-      radius,
-      speed: 0.06 + Math.random() * 0.04
+      head: headGroup,
+      phase: Math.random() * 10,
+      originalY: -1.1
+    });
+  }
+
+  // ── Deers (Stationary Grazing) ──
+  const deerBrown = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.9, flatShading: true });
+  const deerSpots = [[-1.5, -4.5], [-4.0, -3.0]];
+  
+  for (let d = 0; d < deerSpots.length; d++) {
+    const group = new THREE.Group();
+    
+    // Body
+    const bodyGeo = new THREE.CylinderGeometry(0.25, 0.25, 0.8, 6);
+    bodyGeo.rotateZ(Math.PI / 2);
+    const body = new THREE.Mesh(bodyGeo, deerBrown);
+    body.position.set(0, 0.6, 0);
+    group.add(body);
+    
+    // Legs
+    const legPositions = [[0.3, -0.15],[0.3, 0.15],[-0.3, -0.15],[-0.3, 0.15]];
+    legPositions.forEach(([lx, lz]) => {
+      const legGeo = new THREE.CylinderGeometry(0.04, 0.03, 0.6, 5);
+      legGeo.translate(0, -0.3, 0);
+      const leg = new THREE.Mesh(legGeo, deerBrown);
+      leg.position.set(lx, 0.6, lz);
+      group.add(leg);
+    });
+    
+    // Neck & Head Pivot
+    const neckGroup = new THREE.Group();
+    neckGroup.position.set(0.35, 0.7, 0); 
+    
+    const neckGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.5, 5);
+    neckGeo.translate(0, 0.25, 0);
+    const neck = new THREE.Mesh(neckGeo, deerBrown);
+    neck.rotation.z = -Math.PI / 6;
+    neckGroup.add(neck);
+    
+    const headGeo = new THREE.CylinderGeometry(0.1, 0.06, 0.3, 5);
+    headGeo.rotateZ(Math.PI / 2);
+    const head = new THREE.Mesh(headGeo, deerBrown);
+    head.position.set(0.2, 0.5, 0);
+    neckGroup.add(head);
+    
+    // Ears
+    [-1, 1].forEach(side => {
+      const earGeo = new THREE.ConeGeometry(0.05, 0.15, 4);
+      const ear = new THREE.Mesh(earGeo, deerBrown);
+      ear.position.set(0.05, 0.55, side * 0.12);
+      ear.rotation.z = 0.2;
+      ear.rotation.x = side * 0.5;
+      neckGroup.add(ear);
+    });
+    
+    group.add(neckGroup);
+    group.position.set(deerSpots[d][0], -1.1, deerSpots[d][1]);
+    group.rotation.y = (d === 0) ? Math.PI / 3 : Math.PI / 2;
+    scene.add(group);
+    
+    deers.push({
+      group,
+      neck: neckGroup,
+      phase: Math.random() * 10
     });
   }
 
@@ -2490,25 +2625,41 @@ function animate() {
     bd.wR.rotation.y = -flapA;
   });
 
-  // ── Animate Pandas ──
+  // ── Animate Pandas (Sitting & Eating) ──
   pandas.forEach((p) => {
-    p.angle += p.speed * 0.006;
-    const dx = Math.cos(p.angle) * p.radius;
-    const dz = Math.sin(p.angle) * p.radius;
-    p.group.position.set(dx, -1.1, dz);
-    p.group.rotation.y = -p.angle - Math.PI / 2;
-    // Gentle head bob 
-    const headBob = Math.sin(time * 0.8 + p.phase) * 0.05;
-    if (p.group.children[1]) p.group.children[1].position.y = 1.05 + headBob;
-
-    // Walking animation
-    if (p.group.userData.legs) {
-      const legAnim = Math.sin(time * 6 + p.phase) * 0.25;
-      p.group.userData.legs[0].rotation.z = legAnim;
-      p.group.userData.legs[1].rotation.z = -legAnim;
-      p.group.userData.legs[2].rotation.z = -legAnim;
-      p.group.userData.legs[3].rotation.z = legAnim;
+    const eatBob = Math.sin(time * 8 + p.phase) * 0.05;
+    if (p.group.userData.head) {
+      p.group.userData.head.rotation.z = Math.sin(time * 2 + p.phase) * 0.1; // slow head tilt
+      p.group.userData.head.position.y = 0.9 + eatBob;
     }
+    if (p.group.userData.bamboo) {
+      p.group.userData.bamboo.rotation.x = Math.PI / 4 + eatBob * 2;
+    }
+  });
+
+  // ── Animate Bunnies (Grazing & Occasional Hop) ──
+  bunnies.forEach((b) => {
+    const cycle = (time + b.phase) % 8;
+    if (cycle < 0.5) {
+      // Jump!
+      const hopProgress = cycle / 0.5; // 0 to 1
+      const hopHeight = Math.sin(hopProgress * Math.PI) * 0.5;
+      b.group.position.y = b.originalY + hopHeight;
+      b.head.rotation.z = 0; // Look up while jumping
+    } else {
+      // Grazing
+      b.group.position.y = b.originalY;
+      const graze = Math.sin(time * 3 + b.phase);
+      b.head.rotation.z = graze > 0 ? 0.3 : 0.1; // Head down eating
+    }
+  });
+
+  // ── Animate Deers (Grazing) ──
+  deers.forEach((d) => {
+    const cycle = (time * 0.5 + d.phase) % (Math.PI * 2);
+    // Head down to graze
+    const grazeAngle = (Math.sin(cycle) + 1) * 0.5; // 0 to 1
+    d.neck.rotation.z = -grazeAngle * (Math.PI / 1.8) - (Math.PI / 6); 
   });
 
   // ── Koi Fish Animation (Organic wandering) ──
