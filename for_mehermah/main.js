@@ -5,28 +5,28 @@
 // 1. Wish Data Array
 const wishData = [
   {
-    author: "For Swikruti",
-    message: "Think about how easily things could have been different. We could have been dinosaurs roaming the Jurassic era, or maybe medieval companions where you ruled as Queen and I was your slightly clumsy knight. The odds of your exact lineage holding together is roughly 1 in 400 trillion. A massive thank-you to your parents, but the biggest thanks belongs to you, just for being who you are."
+    author: "For Mehermah",
+    message: "You are an empath. You feel more, you think more, and I know how heavy things can get because of it. Please don't forget to take good care of yourself, and always show yourself the same kindness and compassion you give so freely to others."
   },
   {
-    author: "For Swikruti",
-    message: "I know the journey through your Master of Education demands immense patience, sharp intellect, and quiet resilience. Through every late night and unseen hurdle, you never stagnate—you just keep growing into an even stronger, better person."
+    author: "For Mehermah",
+    message: "You truly have a beautiful soul. On the days when everything feels overwhelming, remember not to be too hard on yourself. Give yourself grace, and be patient with your own journey."
   },
   {
-    author: "For Swikruti",
-    message: "You are the anchor who quietly checks in, making sure everyone around you is okay. You carry the weight of being a steady presence, protecting your friends just like you fiercely and lovingly take care of your little sister. You are, quite simply, a queen."
+    author: "For Mehermah",
+    message: "I can't fully comprehend how difficult things can be for you, navigating expectations and standing your ground even when it means going against family. Yet through it all, you remain remarkably strong, and I truly believe you will grow to become a wonderful teacher someday."
   },
   {
-    author: "For Swikruti",
-    message: "But even queens need to rest. You spend so much of your life guiding others. My biggest hope is that you start taking care of yourself with that exact same boundless love and fierce protective energy you give to the rest of us."
+    author: "For Mehermah",
+    message: "You honestly happen to be the sheer definition of a good friend to me. Seriously, girl, you set a whole new standard for what friendship and loyalty look like."
   },
   {
-    author: "For Swikruti",
-    message: "As you step forward into your future endeavors and cross the finish line for your M.Ed., know that I am rooting for you every single step of the way. Keep shining, give yourself grace. Take good care of yourself and all your loved ones."
+    author: "For Mehermah",
+    message: "The depth of thought and emotional understanding you carry is rare. Believe me when I say most adults don't even have half the empathy, wisdom, and awareness that comes naturally to you."
   },
   {
-    author: "For Swikruti",
-    message: "Know that you being here is nothing short of magic—literally 1-in-400-trillion odds. I hope you are being kind to yourself, appreciating all you have, and taking the time to give yourself credit for everything you've accomplished so far. Even the smallest of wins. :)"
+    author: "For Mehermah",
+    message: "Above all, have a wonderful time celebrating yourself today. You will always be in my prayers, and if you ever need me for anything at all, you know exactly where to find me."
   }
 ];
 
@@ -67,13 +67,15 @@ const fireworks = []; // Array of active firework particle systems
 let appState = 'INTRO_PHASE'; // 'INTRO_PHASE' | 'TREE_PHASE'
 let introStep = 0;
 const introTexts = [
-  "Hey Swikruti... take a breath.",
-  "Leave the noise behind for a moment.",
-  "Exactly 8,035 days, 192,840 hours, and 694,224,000 seconds have led to right now.",
-  "Today is about celebrating who you've been...",
-  "...who you are...",
-  "...and everything you are becoming.",
-  "Happy 22nd Birthday."
+  "Hello dear Mehermah, I'd like to take a moment of yours here.",
+  "Okie, I hope to have all your attention now.",
+  "Wishing you the very best on your special day.",
+  "This gift is to celebrate the beautiful and kind little girl you have become.",
+  "Kind, caring, emotionally intelligent, thoughtful, considerate, loving, sweet, and fun. That's the person I see you as.",
+  "Someone whose company I truly cherish, no matter how far apart or where we are.",
+  "A memoir to the person you have been, who you are, and who you are becoming.",
+  "Happy Birthday, Mehermah.",
+  "I pray that you and all your loved ones are always blessed with good health, happiness, and prosperity throughout the years to come."
 ];
 
 // Interaction and Camera Defaults
