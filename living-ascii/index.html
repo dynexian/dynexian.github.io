@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Living ASCII — Interactive Physics Studio</title>
+  <meta name="description" content="Convert any image or live camera feed into tactile, WebGL-accelerated ASCII art with real-time fluid dynamics, water ripples, cloth physics, and particle fields.">
+  <meta name="theme-color" content="#08090c">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Fullscreen WebGL Canvas & Transparent HUD Overlay -->
+  <canvas id="ascii-canvas"></canvas>
+  <canvas id="hud-canvas"></canvas>
+
+  <!-- Hidden file input -->
+  <input type="file" id="image-upload" accept="image/*" hidden>
+
+  <!-- Drag & Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+    <div class="drop-box">
+      <svg class="drop-svg" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
+      </svg>
+      <p>Drop image to transform</p>
+    </div>
+  </div>
+
+  <!-- Top Header Bar -->
+  <header class="top-bar glass">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div class="brand-text">
+        <h1>LIVING ASCII</h1>
+        <p class="brand-sub" id="mode-hint">Tap or drag to send water ripples</p>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button id="upload-btn" class="pill-btn" title="Upload an image">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
+        </svg>
+        <span>Upload</span>
+      </button>
+      <button id="preset-btn" class="pill-btn" title="Cycle built-in artwork">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>
+        </svg>
+        <span>Artwork</span>
+      </button>
+      <button id="webcam-btn" class="pill-btn" title="Toggle live camera">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/>
+        </svg>
+        <span>Camera</span>
+      </button>
+      <button id="sound-btn" class="pill-btn icon-only" title="Toggle audio feedback" aria-pressed="false" aria-label="Toggle audio">
+        <svg id="sound-icon-off" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/>
+        </svg>
+        <svg id="sound-icon-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" hidden>
+          <path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+        </svg>
+      </button>
+      <button id="toggle-panel-btn" class="pill-btn icon-only" title="Menu" aria-expanded="true" aria-label="Toggle studio menu">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Studio Control Dock -->
+  <aside id="studio-panel" class="studio-panel glass">
+    <div class="drawer-header">
+      <span class="group-label">Studio Controls</span>
+      <button id="close-panel-btn" class="drawer-close" title="Close menu" aria-label="Close studio menu">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
+    <!-- Simulation Mode -->
+    <section class="control-group">
+      <label class="group-label">Simulation</label>
+      <div class="segmented-grid" id="physics-modes">
+        <button class="mode-btn active" data-mode="water">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>
+          </svg>
+          <span>Ripple</span>
+        </button>
+        <button class="mode-btn" data-mode="curtain">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 4h16M6 4c0 6-1 11 0 16M12 4c0 6 1 11 0 16M18 4c0 6-1 11 0 16"/>
+          </svg>
+          <span>Curtain</span>
+        </button>
+        <button class="mode-btn" data-mode="fluid">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a9 9 0 109 9"/><path d="M12 7a5 5 0 105 5"/><circle cx="12" cy="12" r="1.5"/>
+          </svg>
+          <span>Fluid</span>
+        </button>
+        <button class="mode-btn" data-mode="magnet">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="2"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+          </svg>
+          <span>Scatter</span>
+        </button>
+        <button class="mode-btn" data-mode="melt">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v11M8 7v10M16 5v9M5 13v4M19 11v6"/>
+          </svg>
+          <span>Melt</span>
+        </button>
+        <button class="mode-btn" data-mode="orbit">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="2.5"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-25 12 12)"/>
+          </svg>
+          <span>Orbit</span>
+        </button>
+        <button class="mode-btn" data-mode="fire">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2c1 4-3 6-3 10a5 5 0 0010 0c0-3-2-5-3-7-1 2-2 2-4-3z"/>
+          </svg>
+          <span>Fire</span>
+        </button>
+        <button class="mode-btn" data-mode="glitch">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h10M10 12h10M3 17h12"/>
+          </svg>
+          <span>Glitch</span>
+        </button>
+        <button class="mode-btn" data-mode="rain">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 4v10M12 7v12M17 3v11"/>
+          </svg>
+          <span>Rain</span>
+        </button>
+        <button class="mode-btn" data-mode="freeze">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v20M4.93 7l14.14 10M19.07 7L4.93 17"/>
+          </svg>
+          <span>Freeze</span>
+        </button>
+        <button class="mode-btn" data-mode="shockwave">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>
+          </svg>
+          <span>Shockwave</span>
+        </button>
+        <button class="mode-btn" data-mode="pinball">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="2.5"/><path d="M9.5 14.5L14 10"/>
+          </svg>
+          <span>Pinball</span>
+        </button>
+        <button class="mode-btn" data-mode="wind">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9.59 4.59A2 2 0 1111 8H2m10.59 11.41A2 2 0 1014 16H2m15.73-8.27A2.5 2.5 0 1119.5 12H2"/>
+          </svg>
+          <span>Wind</span>
+        </button>
+        <button class="mode-btn" data-mode="pulse">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="2 12 6 12 9 4 15 20 18 12 22 12"/>
+          </svg>
+          <span>Pulse</span>
+        </button>
+        <button class="mode-btn" data-mode="sand">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 4h12l-4 7 4 9H6l4-9-4-7z"/>
+          </svg>
+          <span>Sand</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Glyph & Palette -->
+    <section class="control-group two-col">
+      <div>
+        <label class="group-label" for="ramp-select">Glyph Set</label>
+        <select id="ramp-select" class="studio-select">
+          <option value="classic">Classic (.:-=+*#%@)</option>
+          <option value="blocks">Blocks (░▒▓█)</option>
+          <option value="dots">Dots (·•●)</option>
+          <option value="binary">Binary (01)</option>
+          <option value="custom">Custom Word</option>
+        </select>
+      </div>
+      <div>
+        <label class="group-label" for="color-select">Palette</label>
+        <select id="color-select" class="studio-select">
+          <option value="original">Original RGB</option>
+          <option value="phosphor">Phosphor</option>
+          <option value="amber">Amber</option>
+          <option value="ice">Cyan</option>
+          <option value="mono">Monochrome</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- Custom Text Input -->
+    <section class="control-group" id="custom-word-group" hidden>
+      <label class="group-label" for="custom-word-input">Custom Characters</label>
+      <input id="custom-word-input" class="studio-input" type="text" maxlength="32" value="LIVING ASCII" placeholder="Type any word">
+    </section>
+
+    <!-- Parameters -->
+    <section class="control-group sliders">
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="density-slider">Cell Size</label>
+          <span id="density-val">11px</span>
+        </div>
+        <input id="density-slider" type="range" min="7" max="22" step="1" value="11">
+      </div>
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="force-slider">Intensity</label>
+          <span id="force-val">1.0x</span>
+        </div>
+        <input id="force-slider" type="range" min="0.4" max="2.0" step="0.1" value="1.0">
+      </div>
+    </section>
+
+    <!-- Actions -->
+    <section class="control-group utility-row">
+      <button id="calm-btn" class="util-btn">Reset</button>
+      <button id="copy-btn" class="util-btn">Copy</button>
+      <button id="save-btn" class="util-btn primary">Export PNG</button>
+    </section>
+  </aside>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="main.js"></script>
+</body>
+</html>
