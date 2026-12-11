@@ -335,7 +335,7 @@ input[type="range"] {
 
 .utility-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.2fr;
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
   flex-direction: row;
 }
@@ -361,6 +361,12 @@ input[type="range"] {
 
 .util-btn:active {
   transform: scale(0.97);
+}
+
+.util-btn.active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: var(--accent-active);
 }
 
 .util-btn.primary {

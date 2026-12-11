@@ -18,13 +18,16 @@ const MODE_HINTS = {
   orbit: 'Hold or hover to pull characters into a gravitational orbit',
   fire: 'Click or drag to ignite flames that spread across the ASCII',
   glitch: 'Swipe to tear scanlines and scramble digital signals',
-  rain: 'Digital rain cascades down (tap or swipe to trigger bursts)',
+  cmatrix: 'CMatrix digital rain cascades over the image (tap to spawn streams)',
+  rain: 'Blue rain permanently erodes & wets ASCII sand (hold/drag to spray hose)',
   freeze: 'Swipe to crystallize ASCII into frost shards before they thaw',
   shockwave: 'Tap anywhere to fire an expanding shockwave blast ring',
   pinball: 'Drag back anywhere & release to shoot through the ASCII sand',
   wind: 'Swipe to send directional wind gusts across the characters',
   pulse: 'Harmonic sonar waves pulse outward (tap to trigger a beat)',
-  sand: 'Swipe to turn characters into falling sand that piles up'
+  sand: 'Swipe to turn characters into falling sand that piles up',
+  firework: 'Tap anywhere to launch rockets that explode in glowing sparks',
+  antifirework: 'Tap to detonate Dune-style black-ink void fireworks'
 };
 
 const PALETTES = {
@@ -70,6 +73,7 @@ const densityVal = document.getElementById('density-val');
 const forceSlider = document.getElementById('force-slider');
 const forceVal = document.getElementById('force-val');
 const calmBtn = document.getElementById('calm-btn');
+const invertBtn = document.getElementById('invert-btn');
 const copyBtn = document.getElementById('copy-btn');
 const saveBtn = document.getElementById('save-btn');
 
@@ -85,6 +89,7 @@ const state = {
   customWord: 'LIVING ASCII',
   cellSize: initialCellSize,
   force: 1.0,
+  invert: false,
   presetIndex: 0,
   sourceType: 'preset', // 'preset' | 'image' | 'webcam'
   loadedImage: null,
@@ -144,22 +149,37 @@ function initWebGL() {
     precision mediump float;
     uniform sampler2D uAtlas;
     uniform float uCharCount;
+    uniform float uGlowPass;
 
     varying vec3 vColor;
     varying float vChar;
 
     void main() {
       if (vChar < -0.5) discard;
+      float lum = dot(vColor, vec3(0.3, 0.59, 0.11));
+      float dist = length(gl_PointCoord - vec2(0.5));
+
+      if (uGlowPass > 0.5) {
+        // Additive wide neon bloom pass for bright highlights & fluid plumes
+        float energy = max(0.0, lum - 0.62);
+        if (energy <= 0.001) discard;
+        float radial = smoothstep(0.5, 0.0, dist);
+        float glowAlpha = radial * radial * min(0.85, energy * 0.65);
+        gl_FragColor = vec4(vColor * 1.15, glowAlpha);
+        return;
+      }
+
       float u = (vChar + gl_PointCoord.x) / uCharCount;
       float v = gl_PointCoord.y;
       float alpha = texture2D(uAtlas, vec2(u, v)).a;
-      if (alpha < 0.03) discard;
 
-      // Subtle soft halo around luminous glyphs
-      float dist = length(gl_PointCoord - vec2(0.5));
-      float halo = smoothstep(0.55, 0.05, dist) * 0.14 * dot(vColor, vec3(0.3, 0.59, 0.11));
-      vec3 col = vColor * alpha + vColor * halo;
-      gl_FragColor = vec4(col, min(1.0, alpha + halo));
+      // Soft colored under-glow so thin glyphs don't leave pitch-black gaps
+      float cellTint = smoothstep(0.72, 0.05, dist) * 0.24;
+      float finalAlpha = min(1.0, alpha + cellTint);
+      if (finalAlpha < 0.03) discard;
+
+      vec3 col = vColor * (alpha * 1.38 + cellTint * 0.95);
+      gl_FragColor = vec4(col / max(0.05, finalAlpha), finalAlpha);
     }
   `;
 
@@ -185,7 +205,8 @@ function initWebGL() {
     uResolution: gl.getUniformLocation(glProgram, 'uResolution'),
     uPointSize: gl.getUniformLocation(glProgram, 'uPointSize'),
     uAtlas: gl.getUniformLocation(glProgram, 'uAtlas'),
-    uCharCount: gl.getUniformLocation(glProgram, 'uCharCount')
+    uCharCount: gl.getUniformLocation(glProgram, 'uCharCount'),
+    uGlowPass: gl.getUniformLocation(glProgram, 'uGlowPass')
   };
 
   instanceBuffer = gl.createBuffer();
@@ -221,7 +242,7 @@ function rebuildGlyphAtlas() {
 
   atlasCtx.clearRect(0, 0, atlasCanvas.width, atlasCanvas.height);
   atlasCtx.fillStyle = '#ffffff';
-  atlasCtx.font = `700 ${Math.round(glyphSize * 0.78)}px "JetBrains Mono", monospace`;
+  atlasCtx.font = `700 ${Math.round(glyphSize * 0.86)}px "JetBrains Mono", monospace`;
   atlasCtx.textAlign = 'center';
   atlasCtx.textBaseline = 'middle';
 
@@ -272,9 +293,14 @@ let fluidHue = 0;
 
 const fIdx = (i, j) => i + (FLUID_N + 2) * j;
 
-// Rain / Matrix columns, Shockwaves, and Pinball game state
+// CMatrix columns, Blue Rain + Splashes, Shockwaves, and Pinball game state
 let rainDrops = [];
+let blueRain = [];
+let splashes = [];
 let shockwaves = [];
+let fwRockets = [];
+let fwSparks = [];
+let voidBursts = [];
 const pinball = {
   balls: [],
   goal: { x: 0, y: 0, r: 22 },
@@ -504,6 +530,13 @@ function rebuildGrid() {
         glitch: 0,
         frost: 0,
         rainLit: 0,
+        matrixChar: Math.floor(Math.random() * 10),
+        wet: 0,
+        fwGlow: 0,
+        fwR: 0,
+        fwG: 0,
+        fwB: 0,
+        voidInk: 0,
         sand: 1,
         seed: (Math.sin(idx * 12.9898) * 43758.5453) % 1,
         pinned: r === 0
@@ -539,13 +572,55 @@ function sampleSourcePixels() {
   }
 
   const data = sampleCtx.getImageData(0, 0, cols, rows).data;
+  const lift = state.sourceType === 'preset' ? 0.86 : 0.65; // strong shadow lift for photos & live camera
+
+  // First pass: find dynamic range for auto-levels on photos & webcam
+  let minL = 1.0;
+  let maxL = 0.0;
+  if (state.sourceType !== 'preset') {
+    for (let i = 0; i < cells.length; i++) {
+      const p = i * 4;
+      const rawL = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255;
+      if (rawL < minL) minL = rawL;
+      if (rawL > maxL) maxL = rawL;
+    }
+  } else {
+    minL = 0;
+    maxL = 1;
+  }
+  const range = Math.max(0.25, maxL - minL);
+
   for (let i = 0; i < cells.length; i++) {
     const p = i * 4;
-    const r = data[p] / 255;
-    const g = data[p + 1] / 255;
-    const b = data[p + 2] / 255;
     const a = data[p + 3] / 255;
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) * a;
+
+    // Auto-levels + gamma lift + saturation boost
+    let r = Math.max(0, (data[p] / 255 - minL * 0.65) / range);
+    let g = Math.max(0, (data[p + 1] / 255 - minL * 0.65) / range);
+    let b = Math.max(0, (data[p + 2] / 255 - minL * 0.65) / range);
+
+    r = Math.pow(Math.min(1, r), lift);
+    g = Math.pow(Math.min(1, g), lift);
+    b = Math.pow(Math.min(1, b), lift);
+
+    // Contrast & saturation punch
+    r = Math.max(0, Math.min(1, (r - 0.48) * 1.24 + 0.54));
+    g = Math.max(0, Math.min(1, (g - 0.48) * 1.24 + 0.54));
+    b = Math.max(0, Math.min(1, (b - 0.48) * 1.24 + 0.54));
+
+    const avg = (r + g + b) / 3;
+    const sat = 1.38;
+    r = Math.max(0, Math.min(1, avg + (r - avg) * sat));
+    g = Math.max(0, Math.min(1, avg + (g - avg) * sat));
+    b = Math.max(0, Math.min(1, avg + (b - avg) * sat));
+
+    let lum = (0.299 * r + 0.587 * g + 0.114 * b) * a;
+    if (state.invert) {
+      r = 1 - r;
+      g = 1 - g;
+      b = 1 - b;
+      lum = (1 - lum) * a;
+    }
     cells[i].r = r;
     cells[i].g = g;
     cells[i].b = b;
@@ -578,15 +653,17 @@ function seedFluidDyeFromCells(resetDye = true) {
 
 function initRainDrops() {
   rainDrops = [];
-  const count = Math.max(12, Math.floor(cols * 0.28));
+  const count = Math.max(20, Math.floor(cols * 0.45));
   for (let i = 0; i < count; i++) {
     rainDrops.push({
       col: Math.floor(Math.random() * cols),
-      row: Math.random() * rows,
-      speed: 0.22 + Math.random() * 0.35,
-      len: 6 + Math.floor(Math.random() * 10)
+      row: Math.random() * rows - rows * 0.4,
+      speed: 0.20 + Math.random() * 0.35,
+      len: 8 + Math.floor(Math.random() * 11)
     });
   }
+  blueRain = [];
+  splashes = [];
 }
 
 function initPinballArena() {
@@ -617,9 +694,17 @@ function calmPhysics() {
     cell.glitch = 0;
     cell.frost = 0;
     cell.rainLit = 0;
+    cell.wet = 0;
+    cell.fwGlow = 0;
+    cell.voidInk = 0;
     cell.sand = 1;
   }
   shockwaves = [];
+  blueRain = [];
+  splashes = [];
+  fwRockets = [];
+  fwSparks = [];
+  voidBursts = [];
   pinball.balls = [];
   waveCurr.fill(0);
   wavePrev.fill(0);
@@ -867,11 +952,20 @@ function injectPointerInteraction() {
             fU[k] = Math.max(-3.0, Math.min(3.0, fU[k] + fxForce * w));
             fV[k] = Math.max(-3.0, Math.min(3.0, fV[k] + fyForce * w));
 
-            // Keep image's own colors and add a luminous glow along the fluid plume
-            const glowGain = 1 + Math.min(0.65, (speed * 0.02 + (pointer.down ? 0.25 : 0.08)) * w * state.force);
-            dyeR[k] = Math.min(1.35, Math.max(dyeR[k], origR[k]) * glowGain);
-            dyeG[k] = Math.min(1.35, Math.max(dyeG[k], origG[k]) * glowGain);
-            dyeB[k] = Math.min(1.35, Math.max(dyeB[k], origB[k]) * glowGain);
+            // Extreme vibrant glow in the exact local colors of the hovered area
+            const or = origR[k];
+            const og = origG[k];
+            const ob = origB[k];
+            const avg = (or + og + ob) / 3;
+            const sat = 1.65;
+            const vr = Math.max(0.05, avg + (or - avg) * sat);
+            const vg = Math.max(0.05, avg + (og - avg) * sat);
+            const vb = Math.max(0.05, avg + (ob - avg) * sat);
+            const glowGain = 1 + Math.min(1.35, (speed * 0.035 + (pointer.down ? 0.65 : 0.3)) * w * state.force);
+            const liftAmt = 0.24 * w * state.force;
+            dyeR[k] = Math.min(2.4, Math.max(dyeR[k], vr) * glowGain + liftAmt * (vr + 0.25));
+            dyeG[k] = Math.min(2.4, Math.max(dyeG[k], vg) * glowGain + liftAmt * (vg + 0.25));
+            dyeB[k] = Math.min(2.4, Math.max(dyeB[k], vb) * glowGain + liftAmt * (vb + 0.25));
           }
         }
         if (pointer.down && speed > 7) playPlink(240 + Math.min(speed * 8, 300));
@@ -959,22 +1053,51 @@ function injectPointerInteraction() {
         }
       }
     }
-  } else if (state.mode === 'rain') {
+  } else if (state.mode === 'cmatrix') {
     if (pointer.down || speed > 2.5) {
       if (c >= 0 && c < cols && r >= 0 && r < rows) {
-        for (let k = -1; k <= 1; k++) {
+        for (let k = -2; k <= 2; k++) {
           const nc = c + k;
-          if (nc >= 0 && nc < cols && Math.random() < 0.45) {
+          if (nc >= 0 && nc < cols && Math.random() < 0.5) {
             rainDrops.push({
               col: nc,
               row: Math.max(0, r - 2),
-              speed: 0.32 + Math.random() * 0.35,
-              len: 7 + Math.floor(Math.random() * 8)
+              speed: 0.30 + Math.random() * 0.35,
+              len: 8 + Math.floor(Math.random() * 10)
             });
           }
         }
-        if (rainDrops.length > cols * 0.8) rainDrops.splice(0, rainDrops.length - Math.floor(cols * 0.8));
+        if (rainDrops.length > cols * 1.1) rainDrops.splice(0, rainDrops.length - cols);
       }
+    }
+  } else if (state.mode === 'rain') {
+    if (pointer.down) {
+      // High-pressure water hose spray from cursor + storm burst
+      for (let i = 0; i < 10; i++) {
+        const spread = (Math.random() - 0.5) * 4.2;
+        const jetVx = Math.max(-14, Math.min(14, pointer.vx * 0.45)) + spread;
+        const jetVy = Math.max(-8, Math.min(18, pointer.vy * 0.45)) + 8 + Math.random() * 6;
+        blueRain.push({
+          x: pointer.x + (Math.random() - 0.5) * 10,
+          y: pointer.y + (Math.random() - 0.5) * 10,
+          vx: jetVx * state.force,
+          vy: jetVy * state.force,
+          len: 14 + Math.random() * 10,
+          hose: true
+        });
+      }
+      // Also call a storm burst from the sky
+      for (let i = 0; i < 4; i++) {
+        blueRain.push({
+          x: Math.random() * (state.width + 80),
+          y: -15 - Math.random() * 25,
+          vx: -2.6 * state.force,
+          vy: (14 + Math.random() * 6) * state.force,
+          len: 16 + Math.random() * 10,
+          hose: false
+        });
+      }
+      if (Math.random() < 0.25) playPlink(380 + Math.random() * 240);
     }
   } else if (state.mode === 'freeze') {
     if (pointer.down || speed > 1.2) {
@@ -991,9 +1114,35 @@ function injectPointerInteraction() {
       }
     }
   } else if (state.mode === 'wind') {
-    if (pointer.down || speed > 1.5) {
-      windGust.vx = Math.max(-18, Math.min(18, windGust.vx + pointer.vx * 0.25 * state.force));
-      windGust.vy = Math.max(-18, Math.min(18, windGust.vy + pointer.vy * 0.25 * state.force));
+    if (pointer.down || speed > 1.2) {
+      const gustRad = (pointer.down ? 140 : 100) * state.force;
+      const gvx = Math.max(-22, Math.min(22, pointer.vx)) * 0.28 * state.force;
+      const gvy = Math.max(-22, Math.min(22, pointer.vy)) * 0.28 * state.force;
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        const dx = cell.x - pointer.x;
+        const dy = cell.y - pointer.y;
+        const d = Math.hypot(dx, dy);
+        if (d < gustRad) {
+          const w = Math.pow(1 - d / gustRad, 1.5);
+          cell.vx += (gvx + Math.cos(cell.seed * 6.28) * 0.8) * w;
+          cell.vy += (gvy + Math.sin(cell.seed * 6.28) * 0.8) * w;
+        }
+      }
+    }
+  } else if (state.mode === 'firework') {
+    if (pointer.down && Math.random() < 0.18) {
+      launchFirework(
+        40 + Math.random() * Math.max(40, state.width - 80),
+        70 + Math.random() * Math.max(80, state.height * 0.48)
+      );
+    }
+  } else if (state.mode === 'antifirework') {
+    if (pointer.down && Math.random() < 0.14) {
+      spawnInkBurst(
+        60 + Math.random() * Math.max(40, state.width - 120),
+        80 + Math.random() * Math.max(80, state.height * 0.55)
+      );
     }
   } else if (state.mode === 'sand') {
     if (pointer.down || speed > 1.5) {
@@ -1164,12 +1313,15 @@ function stepPhysics(time, dtScale) {
         cell.y = cell.homeY;
       }
     }
-  } else if (state.mode === 'rain') {
+  } else if (state.mode === 'cmatrix') {
     // Decay rainLit glow
     for (let i = 0; i < cells.length; i++) {
-      cells[i].rainLit *= Math.pow(0.91, dtScale);
+      cells[i].rainLit *= Math.pow(0.92, dtScale);
+      if (cells[i].rainLit > 0.2 && Math.random() < 0.08 * dtScale) {
+        cells[i].matrixChar = Math.floor(Math.random() * 32);
+      }
     }
-    // Advance rain columns
+    // Advance CMatrix columns
     for (let i = 0; i < rainDrops.length; i++) {
       const d = rainDrops[i];
       d.row += d.speed * state.force * dtScale;
@@ -1177,15 +1329,121 @@ function stepPhysics(time, dtScale) {
       for (let t = 0; t < d.len; t++) {
         const rr = headR - t;
         if (rr >= 0 && rr < rows) {
-          const val = t === 0 ? 1.25 : Math.max(0, 1 - t / d.len) * 0.75;
+          const val = t === 0 ? 1.3 : Math.max(0, 1 - t / d.len) * 0.85;
           const cell = cells[rr * cols + d.col];
           if (val > cell.rainLit) cell.rainLit = val;
         }
       }
       if (headR - d.len > rows) {
-        d.row = -Math.random() * 6;
+        d.row = -Math.random() * 8;
         d.col = Math.floor(Math.random() * cols);
       }
+    }
+  } else if (state.mode === 'rain') {
+    const cellW = state.cellSize * 0.66;
+    const cellH = state.cellSize;
+    const spawnCount = Math.max(2, Math.round(4 * state.force));
+    for (let s = 0; s < spawnCount; s++) {
+      if (blueRain.length < 180) {
+        blueRain.push({
+          x: Math.random() * (state.width + 80),
+          y: -15 - Math.random() * 30,
+          vx: -1.1 * state.force,
+          vy: (11 + Math.random() * 5) * state.force,
+          len: 12 + Math.random() * 10
+        });
+      }
+    }
+
+    // Permanent wet & erosion state (no elastic snap-back until Reset)
+    const damp = Math.pow(0.88, dtScale);
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      cell.vx *= damp;
+      cell.vy *= damp;
+      cell.x = Math.max(8, Math.min(state.width - 8, cell.x + cell.vx * dtScale));
+      cell.y = Math.min(state.height - 12, cell.y + cell.vy * dtScale);
+    }
+
+    // Update falling raindrops & collide with ASCII sand / umbrella / floor
+    for (let i = blueRain.length - 1; i >= 0; i--) {
+      const d = blueRain[i];
+      if (d.hose) d.vy += 0.35 * dtScale; // gravity arc on hose spray
+      d.x += d.vx * dtScale;
+      d.y += d.vy * dtScale;
+
+      // Hover umbrella deflection (only for sky rain)
+      if (!d.hose && pointer.x >= 0 && !pointer.down) {
+        const dx = d.x - pointer.x;
+        const dy = d.y - pointer.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 42 && dist > 0.1) {
+          d.vx += (dx / dist) * 2.4;
+          d.vy *= 0.85;
+          if (Math.random() < 0.35) {
+            splashes.push({ x: d.x, y: d.y, vx: (dx / dist) * 2.5, vy: -1.5 - Math.random() * 1.5, life: 1.0 });
+          }
+        }
+      }
+
+      // Check collision with ASCII "sand" cell
+      const cc = Math.round((d.x - gridStartX) / cellW);
+      const rr = Math.round((d.y - gridStartY) / cellH);
+      let hit = false;
+      if (cc >= 0 && cc < cols && rr >= 0 && rr < rows) {
+        const cell = cells[rr * cols + cc];
+        const hitChance = d.hose ? 0.85 : cell.lum * 0.42;
+        if (cell.lum > 0.14 && Math.random() < hitChance) {
+          hit = true;
+          cell.wet = 1.0;
+          const washPower = d.hose ? 3.8 : 1.2;
+          cell.vy += washPower * state.force;
+          cell.vx += (d.hose ? d.vx * 0.4 : (Math.random() - 0.5) * 1.6) * state.force;
+          // Wet immediate neighbors permanently
+          if (cc > 0) cells[rr * cols + cc - 1].wet = Math.max(cells[rr * cols + cc - 1].wet, 0.75);
+          if (cc < cols - 1) cells[rr * cols + cc + 1].wet = Math.max(cells[rr * cols + cc + 1].wet, 0.75);
+
+          const splashN = d.hose ? 4 : 3;
+          for (let k = 0; k < splashN; k++) {
+            splashes.push({
+              x: d.x,
+              y: d.y,
+              vx: (Math.random() - 0.5) * (d.hose ? 6.5 : 4.5),
+              vy: -1.8 - Math.random() * (d.hose ? 3.8 : 2.8),
+              life: 1.0
+            });
+          }
+          if (Math.random() < 0.08) playPlink(520 + Math.random() * 320);
+        }
+      }
+
+      // Floor splash
+      if (!hit && d.y >= state.height - 12) {
+        hit = true;
+        for (let k = 0; k < 2; k++) {
+          splashes.push({
+            x: d.x,
+            y: state.height - 12,
+            vx: (Math.random() - 0.5) * 3.5,
+            vy: -1.5 - Math.random() * 2.2,
+            life: 1.0
+          });
+        }
+      }
+
+      if (hit || d.x < -30 || d.y > state.height + 20) {
+        blueRain.splice(i, 1);
+      }
+    }
+
+    // Update bouncing splash droplets
+    for (let i = splashes.length - 1; i >= 0; i--) {
+      const sp = splashes[i];
+      sp.vy += 0.28 * dtScale;
+      sp.x += sp.vx * dtScale;
+      sp.y += sp.vy * dtScale;
+      sp.life -= 0.055 * dtScale;
+      if (sp.life <= 0) splashes.splice(i, 1);
     }
   } else if (state.mode === 'freeze') {
     for (let i = 0; i < cells.length; i++) {
@@ -1303,17 +1561,15 @@ function stepPhysics(time, dtScale) {
       }
     }
   } else if (state.mode === 'wind') {
-    windGust.vx *= Math.pow(0.95, dtScale);
-    windGust.vy *= Math.pow(0.95, dtScale);
-    const ambientX = Math.sin(time * 0.0014) * 1.4 * state.force;
-    const ambientY = Math.cos(time * 0.0011) * 0.5 * state.force;
     for (let i = 0; i < cells.length; i++) {
       const cell = cells[i];
-      const flutter = Math.sin(time * 0.005 + cell.homeX * 0.02 + cell.seed * 8) * 0.6;
-      const gx = (windGust.vx + ambientX + flutter) * 0.16;
-      const gy = (windGust.vy + ambientY) * 0.16;
-      cell.vx = cell.vx * 0.88 + gx * dtScale + (cell.homeX - cell.x) * 0.06 * dtScale;
-      cell.vy = cell.vy * 0.88 + gy * dtScale + (cell.homeY - cell.y) * 0.06 * dtScale;
+      // Traveling breeze wave across space (not uniform whole-image shift)
+      const wave = Math.sin(time * 0.0022 - cell.homeX * 0.012 + cell.homeY * 0.006);
+      const flutter = Math.sin(time * 0.005 + cell.seed * 12) * 0.35;
+      const ambientX = (wave * 0.28 + flutter * 0.15) * state.force;
+      const ambientY = Math.cos(time * 0.0018 + cell.homeX * 0.01) * 0.12 * state.force;
+      cell.vx = cell.vx * 0.89 + ambientX * dtScale + (cell.homeX - cell.x) * 0.055 * dtScale;
+      cell.vy = cell.vy * 0.89 + ambientY * dtScale + (cell.homeY - cell.y) * 0.055 * dtScale;
       cell.x += cell.vx * dtScale;
       cell.y += cell.vy * dtScale;
     }
@@ -1346,6 +1602,117 @@ function stepPhysics(time, dtScale) {
           cell.vy = 0;
         }
       }
+    }
+  } else if (state.mode === 'firework') {
+    // Launch rockets upward toward target point
+    for (let i = fwRockets.length - 1; i >= 0; i--) {
+      const rk = fwRockets[i];
+      rk.x += rk.vx * dtScale;
+      rk.y += rk.vy * dtScale;
+      rk.vy += 0.14 * dtScale;
+      if (rk.y <= rk.targetY || rk.vy >= 0) {
+        // Explode!
+        const sparkN = 52;
+        for (let s = 0; s < sparkN; s++) {
+          const ang = (s / sparkN) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+          const spd = (2.5 + Math.random() * 5.5) * state.force;
+          fwSparks.push({
+            x: rk.x,
+            y: rk.y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            r: rk.r,
+            g: rk.g,
+            b: rk.b,
+            life: 1.0
+          });
+        }
+        // Illuminate & blast nearby ASCII cells
+        const blastR = 120 * state.force;
+        for (let c = 0; c < cells.length; c++) {
+          const cell = cells[c];
+          const dx = cell.x - rk.x;
+          const dy = cell.y - rk.y;
+          const d = Math.hypot(dx, dy);
+          if (d < blastR) {
+            const w = 1 - d / blastR;
+            cell.fwGlow = Math.max(cell.fwGlow, w * 1.4);
+            cell.fwR = rk.r;
+            cell.fwG = rk.g;
+            cell.fwB = rk.b;
+            if (d > 1) {
+              cell.vx += (dx / d) * w * 6.5 * state.force;
+              cell.vy += (dy / d) * w * 6.5 * state.force;
+            }
+          }
+        }
+        playPlink(460 + Math.random() * 240);
+        fwRockets.splice(i, 1);
+      }
+    }
+
+    for (let i = fwSparks.length - 1; i >= 0; i--) {
+      const sp = fwSparks[i];
+      sp.vy += 0.12 * dtScale;
+      sp.vx *= Math.pow(0.965, dtScale);
+      sp.vy *= Math.pow(0.965, dtScale);
+      sp.x += sp.vx * dtScale;
+      sp.y += sp.vy * dtScale;
+      sp.life -= 0.02 * dtScale;
+      if (sp.life <= 0) fwSparks.splice(i, 1);
+    }
+
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      // Gradual fade so 5-6 fireworks linger before normalizing
+      cell.fwGlow *= Math.pow(0.992, dtScale);
+      cell.vx = cell.vx * 0.87 + (cell.homeX - cell.x) * 0.065 * dtScale;
+      cell.vy = cell.vy * 0.87 + (cell.homeY - cell.y) * 0.065 * dtScale;
+      cell.x += cell.vx * dtScale;
+      cell.y += cell.vy * dtScale;
+    }
+  } else if (state.mode === 'antifirework') {
+    // Giedi Prime (Dune 2) ink-blots falling & blooming in clear liquid
+    const cellW = state.cellSize * 0.66;
+    const cellH = state.cellSize;
+    for (let i = voidBursts.length - 1; i >= 0; i--) {
+      const vb = voidBursts[i];
+      vb.vy += 0.028 * dtScale; // ink sinks slowly like in liquid
+      vb.vx *= Math.pow(0.90, dtScale); // strong fluid drag
+      vb.vy *= Math.pow(0.90, dtScale);
+      vb.x += vb.vx * dtScale;
+      vb.y += vb.vy * dtScale;
+      vb.r += 0.14 * state.force * dtScale; // ink cloud blooms as it settles
+      vb.life -= 0.011 * dtScale;
+
+      // Suck light out of ASCII cells along the ink blot
+      const cc = Math.round((vb.x - gridStartX) / cellW);
+      const rr = Math.round((vb.y - gridStartY) / cellH);
+      const rad = Math.max(1, Math.round(vb.r / state.cellSize));
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          const nc = cc + dc;
+          const nr = rr + dr;
+          if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+          const d2 = dc * dc + dr * dr;
+          if (d2 <= rad * rad) {
+            const cell = cells[nr * cols + nc];
+            const falloff = 1 - Math.sqrt(d2) / (rad + 0.5);
+            cell.voidInk = Math.min(1.0, cell.voidInk + 0.35 * falloff);
+            cell.vx += vb.vx * 0.03;
+            cell.vy += vb.vy * 0.03;
+          }
+        }
+      }
+      if (vb.life <= 0) voidBursts.splice(i, 1);
+    }
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      cell.voidInk *= Math.pow(0.991, dtScale);
+      cell.vx = cell.vx * 0.87 + (cell.homeX - cell.x) * 0.06 * dtScale;
+      cell.vy = cell.vy * 0.87 + (cell.homeY - cell.y) * 0.06 * dtScale;
+      cell.x += cell.vx * dtScale;
+      cell.y += cell.vy * dtScale;
     }
   }
 
@@ -1440,12 +1807,26 @@ function renderFrame(time) {
           rCol = Math.min(1.25, rCol * 1.35);
           bCol = Math.min(1.25, bCol * 1.25);
         }
-      } else if (state.mode === 'rain' && cell.rainLit > 0.05) {
-        const isHead = cell.rainLit > 1.0;
-        rCol = isHead ? 0.85 : rCol * 0.35 + 0.05;
-        gCol = Math.min(1.25, isHead ? 1.2 : gCol * 0.5 + cell.rainLit * 0.85);
-        bCol = isHead ? 0.9 : bCol * 0.4 + cell.rainLit * 0.25;
-        lum = Math.max(lum, Math.min(1, cell.rainLit * 0.9));
+      } else if (state.mode === 'cmatrix') {
+        if (cell.rainLit > 0.05) {
+          const isHead = cell.rainLit > 1.0;
+          rCol = isHead ? 0.88 : 0.08 * cell.rainLit;
+          gCol = isHead ? 1.25 : Math.min(1.15, 0.25 + cell.rainLit * 0.95);
+          bCol = isHead ? 0.92 : 0.25 * cell.rainLit;
+          lum = Math.max(lum * 0.4, Math.min(1, cell.rainLit * 0.95));
+        } else {
+          // Subtle dark green silhouette of original image behind CMatrix
+          rCol *= 0.08;
+          gCol = gCol * 0.28 + lum * 0.14;
+          bCol *= 0.08;
+          lum *= 0.65;
+        }
+      } else if (state.mode === 'rain' && cell.wet > 0.04) {
+        const w = cell.wet;
+        rCol = rCol * (1 - w * 0.35) + 0.15 * w;
+        gCol = gCol * (1 - w * 0.15) + 0.55 * w;
+        bCol = Math.min(1.25, bCol * (1 - w * 0.1) + 0.95 * w);
+        lum = Math.min(1, lum + w * 0.25);
       } else if (state.mode === 'freeze' && cell.frost > 0.03) {
         const f = cell.frost;
         rCol = rCol * (1 - f * 0.55) + 0.65 * f;
@@ -1462,17 +1843,30 @@ function renderFrame(time) {
         gCol *= 0.22;
         bCol *= 0.22;
         lum *= 0.25;
+      } else if (state.mode === 'firework' && cell.fwGlow > 0.03) {
+        const g = cell.fwGlow;
+        rCol = Math.min(2.2, rCol + cell.fwR * g * 1.4);
+        gCol = Math.min(2.2, gCol + cell.fwG * g * 1.4);
+        bCol = Math.min(2.2, bCol + cell.fwB * g * 1.4);
+        lum = Math.min(1, lum + g * 0.55);
+      } else if (state.mode === 'antifirework' && cell.voidInk > 0.02) {
+        // Suck light out of the image's own colors
+        const inkSuck = 1 - cell.voidInk;
+        rCol *= inkSuck;
+        gCol *= inkSuck;
+        bCol *= inkSuck;
+        lum = Math.max(0.01, lum * inkSuck);
       }
 
       let charIdx = -1;
 
       if (state.mode === 'glitch' && cell.glitch > 0.2 && Math.abs(cell.seed) > 0.5) {
         charIdx = Math.floor(Math.abs(cell.seed) * rampLen) % rampLen;
-      } else if (state.mode === 'rain' && cell.rainLit > 0.8 && Math.random() < 0.35) {
-        charIdx = Math.floor(Math.random() * rampLen);
+      } else if (state.mode === 'cmatrix' && cell.rainLit > 0.12) {
+        charIdx = cell.matrixChar % rampLen;
       } else if (isCustomWord) {
-        if (lum >= 0.08) charIdx = idx % rampLen;
-      } else if (lum >= 0.04) {
+        if (lum >= 0.05) charIdx = idx % rampLen;
+      } else if (lum >= 0.02) {
         charIdx = Math.min(rampLen - 1, Math.floor(lum * (rampLen - 1)));
         if (ramp[charIdx] === ' ') charIdx = -1;
       }
@@ -1481,15 +1875,15 @@ function renderFrame(time) {
       instanceData[out + 1] = drawY;
 
       if (palette) {
-        const intensity = 0.25 + lum * 0.75;
+        const intensity = 0.28 + lum * 0.85;
         instanceData[out + 2] = (palette[0] / 255) * intensity;
         instanceData[out + 3] = (palette[1] / 255) * intensity;
         instanceData[out + 4] = (palette[2] / 255) * intensity;
       } else {
         const boost = 1 + Math.max(0, lumBoost * 0.9);
-        instanceData[out + 2] = Math.min(1, rCol * boost);
-        instanceData[out + 3] = Math.min(1, gCol * boost);
-        instanceData[out + 4] = Math.min(1, bCol * boost);
+        instanceData[out + 2] = Math.min(2.5, rCol * boost);
+        instanceData[out + 3] = Math.min(2.5, gCol * boost);
+        instanceData[out + 4] = Math.min(2.5, bCol * boost);
       }
 
       instanceData[out + 5] = charIdx;
@@ -1512,8 +1906,17 @@ function renderFrame(time) {
     gl.vertexAttribPointer(loc.aChar, 1, gl.FLOAT, false, stride, 20);
 
     gl.uniform2f(loc.uResolution, state.width, state.height);
-    gl.uniform1f(loc.uPointSize, state.cellSize * 1.15 * state.dpr);
 
+    // Pass 1: Crisp glyphs + soft cell color backing
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform1f(loc.uGlowPass, 0.0);
+    gl.uniform1f(loc.uPointSize, state.cellSize * 1.28 * state.dpr);
+    gl.drawArrays(gl.POINTS, 0, cells.length);
+
+    // Pass 2: Additive wide neon bloom for fluid plumes, fire, and highlights
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.uniform1f(loc.uGlowPass, 1.0);
+    gl.uniform1f(loc.uPointSize, state.cellSize * 2.8 * state.dpr);
     gl.drawArrays(gl.POINTS, 0, cells.length);
   }
 
@@ -1523,6 +1926,61 @@ function renderFrame(time) {
 
 function renderHud(time) {
   hudCtx.clearRect(0, 0, state.width, state.height);
+
+  if (state.mode === 'rain') {
+    hudCtx.save();
+    hudCtx.lineCap = 'round';
+    hudCtx.strokeStyle = 'rgba(96, 165, 250, 0.78)';
+    hudCtx.lineWidth = 1.5;
+    hudCtx.beginPath();
+    for (let i = 0; i < blueRain.length; i++) {
+      const d = blueRain[i];
+      hudCtx.moveTo(d.x, d.y);
+      hudCtx.lineTo(d.x - d.vx * 0.9, d.y - d.len);
+    }
+    hudCtx.stroke();
+
+    for (let i = 0; i < splashes.length; i++) {
+      const sp = splashes[i];
+      hudCtx.fillStyle = `rgba(147, 197, 253, ${Math.max(0, sp.life * 0.9)})`;
+      hudCtx.beginPath();
+      hudCtx.arc(sp.x, sp.y, 1.6, 0, Math.PI * 2);
+      hudCtx.fill();
+    }
+    hudCtx.restore();
+  }
+
+  if (state.mode === 'firework') {
+    hudCtx.save();
+    for (const rk of fwRockets) {
+      hudCtx.fillStyle = `rgb(${Math.round(rk.r * 255)}, ${Math.round(rk.g * 255)}, ${Math.round(rk.b * 255)})`;
+      hudCtx.beginPath();
+      hudCtx.arc(rk.x, rk.y, 3, 0, Math.PI * 2);
+      hudCtx.fill();
+    }
+    for (const sp of fwSparks) {
+      hudCtx.fillStyle = `rgba(${Math.round(sp.r * 255)}, ${Math.round(sp.g * 255)}, ${Math.round(sp.b * 255)}, ${Math.max(0, sp.life)})`;
+      hudCtx.beginPath();
+      hudCtx.arc(sp.x, sp.y, 2.2, 0, Math.PI * 2);
+      hudCtx.fill();
+    }
+    hudCtx.restore();
+  }
+
+  if (state.mode === 'antifirework') {
+    hudCtx.save();
+    for (const vb of voidBursts) {
+      const grad = hudCtx.createRadialGradient(vb.x, vb.y, 1, vb.x, vb.y, vb.r);
+      grad.addColorStop(0, `rgba(2, 3, 5, ${0.95 * vb.life})`);
+      grad.addColorStop(0.55, `rgba(4, 5, 8, ${0.75 * vb.life})`);
+      grad.addColorStop(1, 'rgba(2, 3, 5, 0)');
+      hudCtx.fillStyle = grad;
+      hudCtx.beginPath();
+      hudCtx.arc(vb.x, vb.y, vb.r, 0, Math.PI * 2);
+      hudCtx.fill();
+    }
+    hudCtx.restore();
+  }
 
   if (state.mode === 'pinball') {
     // Pulsing Target Goal
@@ -1701,6 +2159,48 @@ function handleResize() {
 
 window.addEventListener('resize', handleResize);
 
+function launchFirework(targetX, targetY) {
+  const hue = Math.random() * Math.PI * 2;
+  const rCol = 0.6 + 0.4 * Math.sin(hue);
+  const gCol = 0.6 + 0.4 * Math.sin(hue + 2.094);
+  const bCol = 0.6 + 0.4 * Math.sin(hue + 4.188);
+  const startX = targetX + (Math.random() - 0.5) * 90;
+  const startY = state.height - 10;
+  const dy = Math.min(-60, targetY - startY);
+  const speedY = -Math.sqrt(2 * 0.14 * Math.abs(dy));
+  const frames = Math.max(14, Math.abs(speedY) / 0.14);
+  fwRockets.push({
+    x: startX,
+    y: startY,
+    vx: (targetX - startX) / frames,
+    vy: speedY,
+    targetY,
+    r: rCol,
+    g: gCol,
+    b: bCol
+  });
+  playPlink(320);
+}
+
+function spawnInkBurst(x, y) {
+  // 36 ink-blots bursting & sinking like drops of ink in clear liquid
+  const count = 36;
+  for (let t = 0; t < count; t++) {
+    const cluster = Math.floor(t / 4) * (Math.PI * 2 / 9);
+    const ang = cluster + (Math.random() - 0.5) * 0.7;
+    const spd = (1.5 + Math.random() * 8.5) * state.force;
+    voidBursts.push({
+      x,
+      y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd - 0.5,
+      r: 7 + Math.random() * 14,
+      life: 0.9 + Math.random() * 0.4
+    });
+  }
+  playPlink(110);
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   // On mobile, touching the canvas auto-collapses the drawer so it never blocks play
   if (isMobileViewport() && !studioPanel.classList.contains('collapsed')) {
@@ -1729,6 +2229,10 @@ canvas.addEventListener('pointerdown', (e) => {
     pulseOrigin.x = e.clientX;
     pulseOrigin.y = e.clientY;
     playPlink(300);
+  } else if (state.mode === 'firework') {
+    launchFirework(e.clientX, e.clientY);
+  } else if (state.mode === 'antifirework') {
+    spawnInkBurst(e.clientX, e.clientY);
   } else if (state.mode === 'pinball') {
     pinball.aiming = true;
     pinball.dragStartX = e.clientX;
@@ -1881,6 +2385,13 @@ densitySlider.addEventListener('input', () => {
 forceSlider.addEventListener('input', () => {
   state.force = Number(forceSlider.value);
   forceVal.textContent = `${state.force.toFixed(1)}x`;
+});
+
+invertBtn.addEventListener('click', () => {
+  state.invert = !state.invert;
+  invertBtn.classList.toggle('active', state.invert);
+  invertBtn.setAttribute('aria-pressed', String(state.invert));
+  sampleSourcePixels();
 });
 
 calmBtn.addEventListener('click', () => {
