@@ -94,7 +94,7 @@ const state = {
   cellSize: initialCellSize,
   force: 1.0,
   invert: false,
-  presetIndex: (isMobileViewport() && window.innerHeight > window.innerWidth) ? 3 : 0,
+  presetIndex: 2 + Math.floor(Math.random() * 6), // random artwork (indices 2-7; Nebula/Mandala removed)
   sourceType: 'preset', // 'preset' | 'image' | 'webcam'
   loadedImage: null,
   webcamStream: null,
@@ -3169,7 +3169,7 @@ uploadInput.addEventListener('change', (e) => {
 presetBtn.addEventListener('click', () => {
   stopWebcam();
   state.sourceType = 'preset';
-  state.presetIndex = (state.presetIndex + 1) % PRESET_NAMES.length;
+  state.presetIndex = state.presetIndex >= PRESET_NAMES.length - 1 ? 2 : state.presetIndex + 1;
   rebuildGrid();
   showToast(`Artwork: ${PRESET_NAMES[state.presetIndex]}`);
 });
