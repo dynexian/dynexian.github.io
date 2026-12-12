@@ -27,7 +27,10 @@ const MODE_HINTS = {
   pulse: 'Harmonic sonar waves pulse outward (tap to trigger a beat)',
   sand: 'Swipe to turn characters into falling sand that piles up',
   firework: 'Tap anywhere to launch rockets that explode in glowing sparks',
-  antifirework: 'Tap to detonate Dune-style black-ink void fireworks'
+  antifirework: 'Tap to detonate Dune-style black-ink void fireworks',
+  lightning: 'Hold or drag to shoot crackling Tesla arcs across bright ASCII',
+  lens: 'Hold to suck the entire screen & UI into a collapsing black hole',
+  kaleidoscope: 'Tap anywhere & slide (horizontally to spin, vertically to zoom)'
 };
 
 const PALETTES = {
@@ -58,6 +61,7 @@ const soundIconOff = document.getElementById('sound-icon-off');
 const soundIconOn = document.getElementById('sound-icon-on');
 const togglePanelBtn = document.getElementById('toggle-panel-btn');
 const closePanelBtn = document.getElementById('close-panel-btn');
+const topBar = document.querySelector('.top-bar');
 const studioPanel = document.getElementById('studio-panel');
 const dropOverlay = document.getElementById('drop-overlay');
 const modeHint = document.getElementById('mode-hint');
@@ -301,6 +305,21 @@ let shockwaves = [];
 let fwRockets = [];
 let fwSparks = [];
 let voidBursts = [];
+let lightningBolts = [];
+let kaleidoAngle = 0;
+let kaleidoSpin = 0.004;
+let kaleidoBlend = 0;
+let kaleidoZoom = 1.0;
+let kaleidoSectors = 8;
+let kaleidoCenter = { x: -1, y: -1 };
+const blackHole = {
+  x: -1,
+  y: -1,
+  power: 0,
+  shrink: 1,
+  phase: 'active', // 'active' | 'shrinking' | 'dark'
+  darkTimer: 0
+};
 const pinball = {
   balls: [],
   goal: { x: 0, y: 0, r: 22 },
@@ -537,6 +556,8 @@ function rebuildGrid() {
         fwG: 0,
         fwB: 0,
         voidInk: 0,
+        boltGlow: 0,
+        consumed: false,
         sand: 1,
         seed: (Math.sin(idx * 12.9898) * 43758.5453) % 1,
         pinned: r === 0
@@ -697,6 +718,8 @@ function calmPhysics() {
     cell.wet = 0;
     cell.fwGlow = 0;
     cell.voidInk = 0;
+    cell.boltGlow = 0;
+    cell.consumed = false;
     cell.sand = 1;
   }
   shockwaves = [];
@@ -705,6 +728,12 @@ function calmPhysics() {
   fwRockets = [];
   fwSparks = [];
   voidBursts = [];
+  lightningBolts = [];
+  kaleidoBlend = 0;
+  kaleidoZoom = 1.0;
+  kaleidoCenter.x = -1;
+  kaleidoCenter.y = -1;
+  resetBlackHoleUI();
   pinball.balls = [];
   waveCurr.fill(0);
   wavePrev.fill(0);
@@ -718,6 +747,21 @@ function calmPhysics() {
 }
 
 // ── Incompressible 2D Fluid Solver ────────────────────────
+function resetBlackHoleUI() {
+  blackHole.power = 0;
+  blackHole.shrink = 1;
+  blackHole.phase = 'active';
+  blackHole.darkTimer = 0;
+  if (topBar) {
+    topBar.style.transform = '';
+    topBar.style.opacity = '';
+  }
+  if (studioPanel) {
+    studioPanel.style.transform = '';
+    studioPanel.style.opacity = '';
+  }
+}
+
 function setBnd(b, x) {
   for (let i = 1; i <= FLUID_N; i++) {
     x[fIdx(0, i)] = b === 1 ? -x[fIdx(1, i)] : x[fIdx(1, i)];
@@ -1143,6 +1187,17 @@ function injectPointerInteraction() {
         60 + Math.random() * Math.max(40, state.width - 120),
         80 + Math.random() * Math.max(80, state.height * 0.55)
       );
+    }
+  } else if (state.mode === 'lightning') {
+    if ((pointer.down || speed > 2.5) && Math.random() < (pointer.down ? 0.55 : 0.25)) {
+      spawnLightningBolt(pointer.x, pointer.y);
+    }
+  } else if (state.mode === 'kaleidoscope') {
+    if (pointer.down || speed > 1.2) {
+      kaleidoBlend = Math.min(1.0, kaleidoBlend + (pointer.down ? 0.025 : 0.015));
+      kaleidoSpin += Math.max(-0.04, Math.min(0.04, pointer.vx * 0.0014 * state.force));
+      // Vertical slide zooms in/out dynamically
+      kaleidoZoom = Math.max(0.42, Math.min(2.4, kaleidoZoom - pointer.vy * 0.008 * state.force));
     }
   } else if (state.mode === 'sand') {
     if (pointer.down || speed > 1.5) {
@@ -1685,34 +1740,133 @@ function stepPhysics(time, dtScale) {
       vb.r += 0.14 * state.force * dtScale; // ink cloud blooms as it settles
       vb.life -= 0.011 * dtScale;
 
-      // Suck light out of ASCII cells along the ink blot
-      const cc = Math.round((vb.x - gridStartX) / cellW);
-      const rr = Math.round((vb.y - gridStartY) / cellH);
-      const rad = Math.max(1, Math.round(vb.r / state.cellSize));
-      for (let dr = -rad; dr <= rad; dr++) {
-        for (let dc = -rad; dc <= rad; dc++) {
-          const nc = cc + dc;
-          const nr = rr + dr;
-          if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
-          const d2 = dc * dc + dr * dr;
-          if (d2 <= rad * rad) {
-            const cell = cells[nr * cols + nc];
-            const falloff = 1 - Math.sqrt(d2) / (rad + 0.5);
-            cell.voidInk = Math.min(1.0, cell.voidInk + 0.35 * falloff);
-            cell.vx += vb.vx * 0.03;
-            cell.vy += vb.vy * 0.03;
+      // Suck light out of ASCII cells along the ink blot (mobile-friendly cap)
+      if (vb.life > 0.25) {
+        const cc = Math.round((vb.x - gridStartX) / cellW);
+        const rr = Math.round((vb.y - gridStartY) / cellH);
+        const rad = Math.min(2, Math.max(1, Math.round(vb.r / state.cellSize)));
+        for (let dr = -rad; dr <= rad; dr++) {
+          for (let dc = -rad; dc <= rad; dc++) {
+            const nc = cc + dc;
+            const nr = rr + dr;
+            if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+            const d2 = dc * dc + dr * dr;
+            if (d2 <= rad * rad) {
+              const cell = cells[nr * cols + nc];
+              const falloff = 1 - Math.sqrt(d2) / (rad + 0.5);
+              cell.voidInk = Math.min(1.0, cell.voidInk + 0.35 * falloff);
+            }
           }
         }
       }
       if (vb.life <= 0) voidBursts.splice(i, 1);
     }
     for (let i = 0; i < cells.length; i++) {
-      const cell = cells[i];
-      cell.voidInk *= Math.pow(0.991, dtScale);
-      cell.vx = cell.vx * 0.87 + (cell.homeX - cell.x) * 0.06 * dtScale;
-      cell.vy = cell.vy * 0.87 + (cell.homeY - cell.y) * 0.06 * dtScale;
-      cell.x += cell.vx * dtScale;
-      cell.y += cell.vy * dtScale;
+      cells[i].voidInk *= Math.pow(0.991, dtScale);
+      cells[i].x = cells[i].homeX;
+      cells[i].y = cells[i].homeY;
+    }
+  } else if (state.mode === 'lightning') {
+    for (let i = lightningBolts.length - 1; i >= 0; i--) {
+      lightningBolts[i].life -= 0.085 * dtScale;
+      if (lightningBolts[i].life <= 0) lightningBolts.splice(i, 1);
+    }
+    for (let i = 0; i < cells.length; i++) {
+      cells[i].boltGlow *= Math.pow(0.86, dtScale);
+      cells[i].x = cells[i].homeX;
+      cells[i].y = cells[i].homeY;
+    }
+  } else if (state.mode === 'lens') {
+    const cx = blackHole.x >= 0 ? blackHole.x : state.width * 0.5;
+    const cy = blackHole.y >= 0 ? blackHole.y : state.height * 0.5;
+
+    if (blackHole.phase === 'active') {
+      if (pointer.down) {
+        blackHole.x = pointer.x;
+        blackHole.y = pointer.y;
+        blackHole.power = Math.min(1.0, blackHole.power + 0.0075 * state.force * dtScale);
+      } else {
+        blackHole.power = Math.max(0, blackHole.power - 0.004 * dtScale);
+      }
+
+      const horizonR = (18 + blackHole.power * 75) * state.force;
+      const pullR = Math.max(240, Math.hypot(state.width, state.height) * (0.35 + blackHole.power * 0.85));
+
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        if (cell.consumed) continue;
+        const dx = cx - cell.x;
+        const dy = cy - cell.y;
+        const d = Math.hypot(dx, dy);
+
+        if (d < horizonR) {
+          cell.consumed = true;
+          cell.heat = -1;
+        } else if (d < pullR) {
+          const t = 1 - (d - horizonR) / (pullR - horizonR);
+          const nx = dx / d;
+          const ny = dy / d;
+          const grav = (0.45 + Math.pow(t, 1.6) * 4.5 + blackHole.power * 4.2) * state.force;
+          const swirl = (0.6 + Math.pow(t, 1.4) * 3.8) * state.force;
+          const spring = pointer.down ? 0.002 : Math.max(0.005, 0.06 * (1 - blackHole.power));
+          cell.vx = cell.vx * 0.89 + (nx * grav - ny * swirl) * dtScale + (cell.homeX - cell.x) * spring * dtScale;
+          cell.vy = cell.vy * 0.89 + (ny * grav + nx * swirl) * dtScale + (cell.homeY - cell.y) * spring * dtScale;
+          cell.x += cell.vx * dtScale;
+          cell.y += cell.vy * dtScale;
+          cell.heat = Math.pow(t, 1.6) * (0.7 + blackHole.power * 0.8);
+        }
+      }
+
+      // Suck the top bar & studio panel into the black hole!
+      const uiPull = Math.max(0, Math.min(1, (blackHole.power - 0.22) / 0.68));
+      if (topBar) {
+        if (uiPull > 0.01) {
+          const rect = topBar.getBoundingClientRect();
+          const tx = (cx - (rect.left + rect.width * 0.5)) * uiPull;
+          const ty = (cy - (rect.top + rect.height * 0.5)) * uiPull;
+          topBar.style.transform = `translate(${tx}px, ${ty}px) scale(${1 - uiPull * 0.92}) rotate(${uiPull * 140}deg)`;
+          topBar.style.opacity = String(1 - uiPull);
+        } else {
+          topBar.style.transform = '';
+          topBar.style.opacity = '';
+        }
+      }
+      if (studioPanel && !studioPanel.classList.contains('collapsed')) {
+        if (uiPull > 0.01) {
+          const rect = studioPanel.getBoundingClientRect();
+          const tx = (cx - (rect.left + rect.width * 0.5)) * uiPull;
+          const ty = (cy - (rect.top + rect.height * 0.5)) * uiPull;
+          studioPanel.style.transform = `translate(${tx}px, ${ty}px) scale(${1 - uiPull * 0.92}) rotate(${-uiPull * 160}deg)`;
+          studioPanel.style.opacity = String(1 - uiPull);
+        } else {
+          studioPanel.style.transform = '';
+          studioPanel.style.opacity = '';
+        }
+      }
+
+      if (blackHole.power >= 0.99) {
+        blackHole.phase = 'shrinking';
+        blackHole.shrink = 1.0;
+        for (let i = 0; i < cells.length; i++) cells[i].consumed = true;
+      }
+    } else if (blackHole.phase === 'shrinking') {
+      blackHole.shrink = Math.max(0, blackHole.shrink - 0.032 * dtScale);
+      if (blackHole.shrink <= 0) {
+        blackHole.phase = 'dark';
+        blackHole.darkTimer = 0;
+      }
+    } else if (blackHole.phase === 'dark') {
+      blackHole.darkTimer += dtScale;
+      if (blackHole.darkTimer > 95) {
+        calmPhysics();
+      }
+    }
+  } else if (state.mode === 'kaleidoscope') {
+    kaleidoSpin = kaleidoSpin * Math.pow(0.96, dtScale) + 0.004 * (1 - Math.pow(0.96, dtScale));
+    kaleidoAngle += kaleidoSpin * kaleidoBlend * state.force * dtScale;
+    for (let i = 0; i < cells.length; i++) {
+      cells[i].x = cells[i].homeX;
+      cells[i].y = cells[i].homeY;
     }
   }
 
@@ -1856,6 +2010,45 @@ function renderFrame(time) {
         gCol *= inkSuck;
         bCol *= inkSuck;
         lum = Math.max(0.01, lum * inkSuck);
+      } else if (state.mode === 'lightning' && cell.boltGlow > 0.03) {
+        const b = cell.boltGlow;
+        rCol = Math.min(2.2, rCol + 0.45 * b);
+        gCol = Math.min(2.3, gCol + 0.95 * b);
+        bCol = Math.min(2.5, bCol + 1.45 * b);
+        lum = Math.min(1, lum + b * 0.65);
+      } else if (state.mode === 'lens') {
+        if (cell.consumed || cell.heat < 0) {
+          rCol = 0; gCol = 0; bCol = 0; lum = 0;
+        } else if (cell.heat > 0.05) {
+          const e = cell.heat;
+          rCol = Math.min(2.2, rCol * (1 + e * 1.1) + 0.35 * e);
+          gCol = Math.min(2.2, gCol * (1 + e * 1.1) + 0.45 * e);
+          bCol = Math.min(2.3, bCol * (1 + e * 1.1) + 0.65 * e);
+          lum = Math.min(1, lum + e * 0.45);
+        }
+      } else if (state.mode === 'kaleidoscope' && kaleidoBlend > 0.005) {
+        const cx = kaleidoCenter.x >= 0 ? kaleidoCenter.x : gridStartX + gridPixelW * 0.5;
+        const cy = kaleidoCenter.y >= 0 ? kaleidoCenter.y : gridStartY + gridPixelH * 0.5;
+        const dx = cell.homeX - cx;
+        const dy = cell.homeY - cy;
+        const dist = Math.hypot(dx, dy) / kaleidoZoom;
+        const origAng = Math.atan2(dy, dx);
+        let foldAng = origAng + kaleidoAngle;
+        const sector = (Math.PI * 2) / kaleidoSectors;
+        foldAng = ((foldAng % sector) + sector) % sector;
+        if (foldAng > sector * 0.5) foldAng = sector - foldAng;
+
+        // Progressive morph from full image (kaleidoBlend=0) to dynamic mandala (1)
+        const ang = origAng + (foldAng - origAng) * kaleidoBlend;
+        const sx = cx + Math.cos(ang) * dist;
+        const sy = cy + Math.sin(ang) * dist;
+        const sc = Math.max(0, Math.min(cols - 1, Math.round((sx - gridStartX) / (state.cellSize * 0.66))));
+        const sr = Math.max(0, Math.min(rows - 1, Math.round((sy - gridStartY) / state.cellSize)));
+        const src = cells[sr * cols + sc];
+        rCol = rCol * (1 - kaleidoBlend) + src.r * kaleidoBlend;
+        gCol = gCol * (1 - kaleidoBlend) + src.g * kaleidoBlend;
+        bCol = bCol * (1 - kaleidoBlend) + src.b * kaleidoBlend;
+        lum = lum * (1 - kaleidoBlend) + src.lum * kaleidoBlend;
       }
 
       let charIdx = -1;
@@ -1968,16 +2161,50 @@ function renderHud(time) {
   }
 
   if (state.mode === 'antifirework') {
+    // Fast solid-circle ink blots (zero per-droplet radial gradients for 60fps mobile)
     hudCtx.save();
-    for (const vb of voidBursts) {
-      const grad = hudCtx.createRadialGradient(vb.x, vb.y, 1, vb.x, vb.y, vb.r);
-      grad.addColorStop(0, `rgba(2, 3, 5, ${0.95 * vb.life})`);
-      grad.addColorStop(0.55, `rgba(4, 5, 8, ${0.75 * vb.life})`);
-      grad.addColorStop(1, 'rgba(2, 3, 5, 0)');
-      hudCtx.fillStyle = grad;
+    for (let i = 0; i < voidBursts.length; i++) {
+      const vb = voidBursts[i];
+      hudCtx.fillStyle = `rgba(3, 4, 6, ${0.82 * vb.life})`;
       hudCtx.beginPath();
       hudCtx.arc(vb.x, vb.y, vb.r, 0, Math.PI * 2);
       hudCtx.fill();
+    }
+    hudCtx.restore();
+  }
+
+  if (state.mode === 'lens' && blackHole.phase !== 'dark') {
+    const cx = blackHole.x >= 0 ? blackHole.x : state.width * 0.5;
+    const cy = blackHole.y >= 0 ? blackHole.y : state.height * 0.5;
+    const r = (18 + blackHole.power * 75) * state.force * blackHole.shrink;
+    if (r > 0.5) {
+      hudCtx.save();
+      hudCtx.fillStyle = '#000000';
+      hudCtx.beginPath();
+      hudCtx.arc(cx, cy, r, 0, Math.PI * 2);
+      hudCtx.fill();
+
+      hudCtx.strokeStyle = `rgba(251, 191, 36, ${0.4 + blackHole.power * 0.5})`;
+      hudCtx.lineWidth = 2.5 * blackHole.shrink;
+      hudCtx.stroke();
+      hudCtx.restore();
+    }
+  }
+
+  if (state.mode === 'lightning') {
+    hudCtx.save();
+    hudCtx.lineCap = 'round';
+    hudCtx.lineJoin = 'round';
+    for (let i = 0; i < lightningBolts.length; i++) {
+      const bolt = lightningBolts[i];
+      hudCtx.strokeStyle = `rgba(186, 230, 253, ${Math.max(0, bolt.life)})`;
+      hudCtx.lineWidth = 2.2 * bolt.life;
+      hudCtx.beginPath();
+      hudCtx.moveTo(bolt.pts[0].x, bolt.pts[0].y);
+      for (let p = 1; p < bolt.pts.length; p++) {
+        hudCtx.lineTo(bolt.pts[p].x, bolt.pts[p].y);
+      }
+      hudCtx.stroke();
     }
     hudCtx.restore();
   }
@@ -2183,22 +2410,58 @@ function launchFirework(targetX, targetY) {
 }
 
 function spawnInkBurst(x, y) {
-  // 36 ink-blots bursting & sinking like drops of ink in clear liquid
-  const count = 36;
+  // 14 irregular ink-blots per burst, capped at 56 active blots for 60fps mobile
+  const count = 14;
   for (let t = 0; t < count; t++) {
-    const cluster = Math.floor(t / 4) * (Math.PI * 2 / 9);
-    const ang = cluster + (Math.random() - 0.5) * 0.7;
-    const spd = (1.5 + Math.random() * 8.5) * state.force;
+    const cluster = Math.floor(t / 2) * (Math.PI * 2 / 7);
+    const ang = cluster + (Math.random() - 0.5) * 0.65;
+    const spd = (1.8 + Math.random() * 7.8) * state.force;
     voidBursts.push({
       x,
       y,
       vx: Math.cos(ang) * spd,
-      vy: Math.sin(ang) * spd - 0.5,
-      r: 7 + Math.random() * 14,
-      life: 0.9 + Math.random() * 0.4
+      vy: Math.sin(ang) * spd - 0.4,
+      r: 7 + Math.random() * 11,
+      life: 0.85 + Math.random() * 0.35
     });
   }
+  if (voidBursts.length > 56) voidBursts.splice(0, voidBursts.length - 56);
   playPlink(110);
+}
+
+function spawnLightningBolt(x, y) {
+  const ang = Math.random() * Math.PI * 2;
+  const dist = (70 + Math.random() * 130) * state.force;
+  const endX = x + Math.cos(ang) * dist;
+  const endY = y + Math.sin(ang) * dist;
+  const segs = 7;
+  const pts = [{ x, y }];
+  const cellW = state.cellSize * 0.66;
+  const cellH = state.cellSize;
+
+  for (let s = 1; s <= segs; s++) {
+    const t = s / segs;
+    const jx = (s < segs ? (Math.random() - 0.5) * 28 * state.force : 0);
+    const jy = (s < segs ? (Math.random() - 0.5) * 28 * state.force : 0);
+    const px = x + (endX - x) * t + jx;
+    const py = y + (endY - y) * t + jy;
+    pts.push({ x: px, y: py });
+
+    const cc = Math.round((px - gridStartX) / cellW);
+    const rr = Math.round((py - gridStartY) / cellH);
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nc = cc + dc;
+        const nr = rr + dr;
+        if (nc >= 0 && nc < cols && nr >= 0 && nr < rows) {
+          cells[nr * cols + nc].boltGlow = Math.min(1.5, cells[nr * cols + nc].boltGlow + 0.9);
+        }
+      }
+    }
+  }
+  lightningBolts.push({ pts, life: 1.0 });
+  if (lightningBolts.length > 18) lightningBolts.shift();
+  playPlink(640 + Math.random() * 260);
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -2233,6 +2496,23 @@ canvas.addEventListener('pointerdown', (e) => {
     launchFirework(e.clientX, e.clientY);
   } else if (state.mode === 'antifirework') {
     spawnInkBurst(e.clientX, e.clientY);
+  } else if (state.mode === 'lightning') {
+    spawnLightningBolt(e.clientX, e.clientY);
+    spawnLightningBolt(e.clientX, e.clientY);
+  } else if (state.mode === 'kaleidoscope') {
+    // Every press picks a new focal center and symmetry fold count
+    kaleidoCenter.x = e.clientX;
+    kaleidoCenter.y = e.clientY;
+    const choices = [6, 8, 10, 12];
+    kaleidoSectors = choices[Math.floor(Math.abs(Math.sin(e.clientX * 0.03 + e.clientY * 0.02)) * choices.length)];
+    kaleidoBlend = Math.max(0.15, kaleidoBlend);
+  } else if (state.mode === 'lens') {
+    if (blackHole.phase === 'dark') {
+      calmPhysics();
+    } else {
+      blackHole.x = e.clientX;
+      blackHole.y = e.clientY;
+    }
   } else if (state.mode === 'pinball') {
     pinball.aiming = true;
     pinball.dragStartX = e.clientX;
