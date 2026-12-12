@@ -29,8 +29,8 @@ const MODE_HINTS = {
   firework: 'Tap anywhere to launch rockets that explode in glowing sparks',
   antifirework: 'Tap to detonate Dune-style black-ink void fireworks',
   lightning: 'Hold or drag to shoot crackling Tesla arcs across bright ASCII',
-  lens: 'Hold to suck the entire screen & UI into a collapsing black hole',
-  kaleidoscope: 'Tap anywhere & slide (horizontally to spin, vertically to zoom)'
+  lens: 'Hover to warp space-time; tap to ignite a 3D singularity collapse',
+  kaleidoscope: 'Tap = new pattern & fling. Slide sideways to spin, up/down to dive through the tunnel'
 };
 
 const PALETTES = {
@@ -94,7 +94,7 @@ const state = {
   cellSize: initialCellSize,
   force: 1.0,
   invert: false,
-  presetIndex: 0,
+  presetIndex: (isMobileViewport() && window.innerHeight > window.innerWidth) ? 3 : 0,
   sourceType: 'preset', // 'preset' | 'image' | 'webcam'
   loadedImage: null,
   webcamStream: null,
@@ -310,15 +310,19 @@ let kaleidoAngle = 0;
 let kaleidoSpin = 0.004;
 let kaleidoBlend = 0;
 let kaleidoZoom = 1.0;
+let kaleidoLogZoom = 0;
+let kaleidoZoomVel = 0.0035;
 let kaleidoSectors = 8;
 let kaleidoCenter = { x: -1, y: -1 };
+let kaleidoTime = 0;
 const blackHole = {
   x: -1,
   y: -1,
-  power: 0,
-  shrink: 1,
-  phase: 'active', // 'active' | 'shrinking' | 'dark'
-  darkTimer: 0
+  mass: 0,
+  implode: 1,
+  rebirth: 1,
+  voidTimer: 0,
+  phase: 'idle' // 'idle' | 'devour' | 'implode' | 'void' | 'rebirth'
 };
 const pinball = {
   balls: [],
@@ -389,8 +393,367 @@ function playPlink(pitch = 420) {
 }
 
 // ── Built-in Procedural Artworks ──────────────────────────
+const PRESET_NAMES = [
+  'Cosmic Nebula',
+  'Sacred Mandala',
+  'Sunset Peaks',
+  'Moonlit Lake',
+  'Neon Skyline',
+  'Aurora Pines',
+  'Golden Bloom',
+  'Spiral Galaxy'
+];
+
+let presetOffCanvas = null;
+
+function presetRand(n) {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+// Portrait-friendly artworks drawn at true screen aspect on a 4x supersampled canvas,
+// then downsampled into the ASCII grid (so shapes stay round and edges stay smooth).
+function renderPortraitPreset(targetCtx, w, h, index) {
+  if (!presetOffCanvas) presetOffCanvas = document.createElement('canvas');
+  const SS = 4;
+  const H = h * SS;
+  const aspect = gridPixelW > 0 && gridPixelH > 0 ? gridPixelW / gridPixelH : w / h;
+  const W = Math.max(16, Math.round(H * aspect));
+  presetOffCanvas.width = W;
+  presetOffCanvas.height = H;
+  const c = presetOffCanvas.getContext('2d');
+  const u = W / 100; // 1 unit = 1% of width
+
+  const stars = (count, maxY, seed, bright) => {
+    for (let i = 0; i < count; i++) {
+      const x = presetRand(i + seed) * W;
+      const y = presetRand(i + seed + 500) * maxY;
+      const r = u * (0.25 + presetRand(i + seed + 900) * 0.55);
+      c.fillStyle = `rgba(255,255,255,${bright * (0.45 + presetRand(i + seed + 1300) * 0.55)})`;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+    }
+  };
+
+  if (index === 3) {
+    // ── Moonlit Lake ──────────────────────────────────────
+    const hor = H * 0.64;
+    const sky = c.createLinearGradient(0, 0, 0, hor);
+    sky.addColorStop(0, '#070b1f');
+    sky.addColorStop(0.55, '#2b2a63');
+    sky.addColorStop(1, '#f0a8bd');
+    c.fillStyle = sky;
+    c.fillRect(0, 0, W, hor + 1);
+    stars(52, hor * 0.55, 11, 0.95);
+
+    const mx = W * 0.5;
+    const my = H * 0.27;
+    const mr = W * 0.2;
+    const halo = c.createRadialGradient(mx, my, mr * 0.9, mx, my, mr * 2.8);
+    halo.addColorStop(0, 'rgba(255,244,214,0.6)');
+    halo.addColorStop(1, 'rgba(255,244,214,0)');
+    c.fillStyle = halo;
+    c.fillRect(0, 0, W, hor);
+    c.fillStyle = '#fff4d6';
+    c.beginPath();
+    c.arc(mx, my, mr, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = 'rgba(214,196,160,0.55)';
+    [[-0.3, -0.25, 0.16], [0.28, 0.1, 0.2], [-0.1, 0.38, 0.12], [0.1, -0.42, 0.09]].forEach(([ox, oy, rr]) => {
+      c.beginPath();
+      c.arc(mx + ox * mr, my + oy * mr, rr * mr, 0, Math.PI * 2);
+      c.fill();
+    });
+
+    const ridges = [
+      { base: 0.17, amp: 0.07, f: 0.07, ph: 0.8, col: '#262a56' },
+      { base: 0.1, amp: 0.06, f: 0.11, ph: 2.4, col: '#12163a' }
+    ];
+    ridges.forEach((rg) => {
+      c.fillStyle = rg.col;
+      c.beginPath();
+      c.moveTo(0, hor);
+      for (let x = 0; x <= W; x += u) {
+        const xn = x / u;
+        const y = hor - H * (rg.base + Math.abs(Math.sin(xn * rg.f + rg.ph)) * rg.amp + Math.sin(xn * rg.f * 2.7) * 0.012);
+        c.lineTo(x, y);
+      }
+      c.lineTo(W, hor);
+      c.closePath();
+      c.fill();
+    });
+
+    const lake = c.createLinearGradient(0, hor, 0, H);
+    lake.addColorStop(0, '#4a3f86');
+    lake.addColorStop(0.35, '#1c1f52');
+    lake.addColorStop(1, '#04060f');
+    c.fillStyle = lake;
+    c.fillRect(0, hor, W, H - hor);
+
+    const steps = 26;
+    for (let k = 0; k < steps; k++) {
+      const y = hor + (k * (H - hor)) / (steps + 2);
+      const ww = mr * (1.7 - k * 0.045);
+      const wob = Math.sin(k * 1.35) * u * (1 + k * 0.12);
+      c.fillStyle = `rgba(255,240,200,${0.75 * (1 - k / steps)})`;
+      c.fillRect(mx - ww * 0.5 + wob, y, ww, ((H - hor) / (steps + 2)) * 0.5);
+    }
+  } else if (index === 4) {
+    // ── Neon Skyline (retrowave) ──────────────────────────
+    const yg = H * 0.72;
+    const sky = c.createLinearGradient(0, 0, 0, yg);
+    sky.addColorStop(0, '#0b0224');
+    sky.addColorStop(0.55, '#3a0ca3');
+    sky.addColorStop(1, '#f72585');
+    c.fillStyle = sky;
+    c.fillRect(0, 0, W, yg + 1);
+    stars(40, yg * 0.45, 77, 0.8);
+
+    const sx = W * 0.5;
+    const sy = H * 0.47;
+    const sr = W * 0.31;
+    const sun = c.createLinearGradient(0, sy - sr, 0, sy + sr);
+    sun.addColorStop(0, '#fff176');
+    sun.addColorStop(1, '#ff2e93');
+    c.fillStyle = sun;
+    c.beginPath();
+    c.arc(sx, sy, sr, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = sky;
+    for (let k = 0; k < 8; k++) {
+      const y = sy + sr * 0.05 + k * sr * 0.115;
+      c.fillRect(sx - sr, y, sr * 2, sr * 0.014 * (k + 1));
+    }
+
+    const neon = ['#22d3ee', '#f472b6', '#fde047'];
+    let x = -u * 2;
+    let bi = 0;
+    while (x < W) {
+      const bw = u * (7 + presetRand(bi + 31) * 9);
+      const bh = H * (0.12 + presetRand(bi + 61) * 0.3);
+      const top = yg - bh;
+      c.fillStyle = '#0a0618';
+      c.fillRect(x, top, bw, bh + 1);
+      c.fillStyle = neon[bi % 3];
+      c.globalAlpha = 0.85;
+      c.fillRect(x, top, bw, u * 0.5);
+      c.globalAlpha = 1;
+      for (let wy = top + u * 2; wy < yg - u * 2; wy += u * 3) {
+        for (let wx = x + u * 1.3; wx < x + bw - u * 1.5; wx += u * 2.3) {
+          if (presetRand(wx * 3.1 + wy * 1.7 + bi) < 0.42) {
+            c.fillStyle = neon[Math.floor(presetRand(wx + wy * 2.3) * 3)];
+            c.fillRect(wx, wy, u * 1.1, u * 1.5);
+          }
+        }
+      }
+      x += bw + u * (0.5 + presetRand(bi + 91) * 1.6);
+      bi++;
+    }
+
+    const ground = c.createLinearGradient(0, yg, 0, H);
+    ground.addColorStop(0, '#2a0a4d');
+    ground.addColorStop(1, '#05010f');
+    c.fillStyle = ground;
+    c.fillRect(0, yg, W, H - yg);
+    c.strokeStyle = 'rgba(255,60,170,0.75)';
+    c.lineWidth = u * 0.4;
+    for (let k = -9; k <= 9; k++) {
+      c.beginPath();
+      c.moveTo(W * 0.5, yg);
+      c.lineTo(W * 0.5 + k * W * 0.2, H);
+      c.stroke();
+    }
+    for (let k = 1; k <= 8; k++) {
+      const y = yg + (H - yg) * Math.pow(k / 8, 2);
+      c.beginPath();
+      c.moveTo(0, y);
+      c.lineTo(W, y);
+      c.stroke();
+    }
+  } else if (index === 5) {
+    // ── Aurora Pines ──────────────────────────────────────
+    const sky = c.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#01030b');
+    sky.addColorStop(0.6, '#0a1a33');
+    sky.addColorStop(1, '#0d2b3a');
+    c.fillStyle = sky;
+    c.fillRect(0, 0, W, H);
+    stars(70, H * 0.7, 23, 0.9);
+
+    for (let r = 0; r < 3; r++) {
+      const baseY = H * (0.18 + r * 0.12);
+      const hue = 150 + r * 55;
+      for (let x = 0; x < W; x += u * 0.45) {
+        const xn = x / u;
+        const y = baseY + Math.sin(xn * 0.09 + r * 1.7) * H * 0.07 + Math.sin(xn * 0.23 + r) * H * 0.025;
+        const len = H * (0.24 + 0.1 * Math.sin(xn * 0.15 + r * 2));
+        const g = c.createLinearGradient(0, y, 0, y + len);
+        g.addColorStop(0, `hsla(${hue},95%,62%,0.0)`);
+        g.addColorStop(0.18, `hsla(${hue},95%,62%,0.55)`);
+        g.addColorStop(1, `hsla(${hue + 40},90%,55%,0)`);
+        c.fillStyle = g;
+        c.fillRect(x, y, u * 0.5, len);
+      }
+    }
+
+    const mist = c.createLinearGradient(0, H * 0.72, 0, H);
+    mist.addColorStop(0, 'rgba(160,220,255,0)');
+    mist.addColorStop(1, 'rgba(160,220,255,0.2)');
+    c.fillStyle = mist;
+    c.fillRect(0, H * 0.72, W, H * 0.28);
+
+    const pine = (px, py, ph, col) => {
+      c.fillStyle = col;
+      for (let t = 0; t < 4; t++) {
+        const ty = py - ph * (0.18 + t * 0.2);
+        const tw = ph * (0.34 - t * 0.065);
+        c.beginPath();
+        c.moveTo(px, ty - ph * 0.3);
+        c.lineTo(px - tw, ty + ph * 0.12);
+        c.lineTo(px + tw, ty + ph * 0.12);
+        c.closePath();
+        c.fill();
+      }
+      c.fillRect(px - ph * 0.025, py - ph * 0.1, ph * 0.05, ph * 0.12);
+    };
+    for (let i = 0; i < 9; i++) {
+      pine(W * (i / 8) + (presetRand(i + 5) - 0.5) * u * 4, H * 0.9, H * (0.15 + presetRand(i + 40) * 0.07), '#07202b');
+    }
+    for (let i = 0; i < 7; i++) {
+      pine(W * ((i + 0.5) / 7) + (presetRand(i + 70) - 0.5) * u * 5, H * 1.0, H * (0.24 + presetRand(i + 90) * 0.1), '#02070d');
+    }
+  } else if (index === 6) {
+    // ── Golden Bloom (sunflower) ──────────────────────────
+    const cx = W * 0.5;
+    const cy = H * 0.4;
+    const R = Math.min(W * 0.44, H * 0.26);
+    const bg = c.createRadialGradient(cx, cy, R * 0.2, cx, cy, H * 0.75);
+    bg.addColorStop(0, '#0e6f78');
+    bg.addColorStop(0.55, '#06323c');
+    bg.addColorStop(1, '#010c10');
+    c.fillStyle = bg;
+    c.fillRect(0, 0, W, H);
+
+    c.strokeStyle = '#2f9a4c';
+    c.lineWidth = u * 2.6;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(cx, cy + R * 0.8);
+    c.quadraticCurveTo(cx - W * 0.1, H * 0.7, cx + W * 0.03, H);
+    c.stroke();
+    [[0.62, -1], [0.78, 1]].forEach(([ty, dir]) => {
+      c.save();
+      c.translate(cx + (dir > 0 ? W * 0.02 : -W * 0.06), H * ty);
+      c.rotate(dir * -0.55);
+      const lg = c.createLinearGradient(0, 0, dir * W * 0.3, 0);
+      lg.addColorStop(0, '#2f9a4c');
+      lg.addColorStop(1, '#7ee08a');
+      c.fillStyle = lg;
+      c.beginPath();
+      c.ellipse(dir * W * 0.14, 0, W * 0.15, W * 0.055, 0, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    });
+
+    const petals = (n, off, len, wid, c1, c2) => {
+      for (let i = 0; i < n; i++) {
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(off + (i * Math.PI * 2) / n);
+        const pg = c.createLinearGradient(R * 0.4, 0, R * (0.55 + len), 0);
+        pg.addColorStop(0, c1);
+        pg.addColorStop(1, c2);
+        c.fillStyle = pg;
+        c.beginPath();
+        c.ellipse(R * (0.55 + len * 0.5), 0, R * len * 0.5, R * wid, 0, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+    };
+    petals(20, 0, 0.62, 0.115, '#d97706', '#fbbf24');
+    petals(20, Math.PI / 20, 0.5, 0.1, '#f59e0b', '#fff176');
+
+    const disc = c.createRadialGradient(cx, cy, 0, cx, cy, R * 0.62);
+    disc.addColorStop(0, '#3b1d08');
+    disc.addColorStop(1, '#6b3a0e');
+    c.fillStyle = disc;
+    c.beginPath();
+    c.arc(cx, cy, R * 0.6, 0, Math.PI * 2);
+    c.fill();
+    const N = 380;
+    for (let n = 1; n < N; n++) {
+      const t = n / N;
+      const rr = R * 0.58 * Math.sqrt(t);
+      const a = n * 2.39996;
+      c.fillStyle = `hsl(${28 + t * 18},${70 + t * 20}%,${16 + t * 34}%)`;
+      c.beginPath();
+      c.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, u * (0.4 + t * 0.35), 0, Math.PI * 2);
+      c.fill();
+    }
+    for (let i = 0; i < 30; i++) {
+      c.fillStyle = `rgba(255,236,150,${0.3 + presetRand(i + 3) * 0.6})`;
+      c.beginPath();
+      c.arc(presetRand(i + 8) * W, presetRand(i + 18) * H * 0.85, u * (0.25 + presetRand(i + 28) * 0.4), 0, Math.PI * 2);
+      c.fill();
+    }
+  } else {
+    // ── Spiral Galaxy ─────────────────────────────────────
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+    const R = Math.min(W * 0.48, H * 0.34);
+    const bg = c.createRadialGradient(cx, cy, 0, cx, cy, H * 0.7);
+    bg.addColorStop(0, '#1c0a3d');
+    bg.addColorStop(0.5, '#080320');
+    bg.addColorStop(1, '#01010a');
+    c.fillStyle = bg;
+    c.fillRect(0, 0, W, H);
+    stars(130, H, 303, 0.85);
+
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.translate(cx, cy);
+    c.rotate(-0.55);
+    c.scale(1, 0.66);
+    for (let arm = 0; arm < 2; arm++) {
+      for (let i = 0; i < 1100; i++) {
+        const t = i / 1100;
+        const r = R * Math.pow(t, 0.85);
+        const jitter = (presetRand(i * 3 + arm * 7) - 0.5) * (0.25 + t * 0.6);
+        const a = arm * Math.PI + t * 5.4 + jitter;
+        const x = Math.cos(a) * r + (presetRand(i + arm * 41) - 0.5) * R * 0.08;
+        const y = Math.sin(a) * r + (presetRand(i + arm * 53) - 0.5) * R * 0.08;
+        c.fillStyle = `hsla(${300 - t * 95},85%,${86 - t * 34}%,${0.6 * (1 - 0.55 * t)})`;
+        c.beginPath();
+        c.arc(x, y, u * (0.3 + presetRand(i + 9) * 0.45), 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    const core = c.createRadialGradient(0, 0, 0, 0, 0, R * 0.4);
+    core.addColorStop(0, 'rgba(255,240,205,0.98)');
+    core.addColorStop(0.4, 'rgba(255,170,120,0.45)');
+    core.addColorStop(1, 'rgba(255,120,160,0)');
+    c.fillStyle = core;
+    c.beginPath();
+    c.arc(0, 0, R * 0.4, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+
+  targetCtx.fillStyle = '#05060a';
+  targetCtx.fillRect(0, 0, w, h);
+  targetCtx.imageSmoothingEnabled = true;
+  targetCtx.imageSmoothingQuality = 'high';
+  targetCtx.drawImage(presetOffCanvas, 0, 0, w, h);
+}
+
 function renderPresetToCanvas(targetCtx, w, h, index) {
   targetCtx.clearRect(0, 0, w, h);
+
+  if (index >= 3) {
+    renderPortraitPreset(targetCtx, w, h, index);
+    return;
+  }
 
   if (index === 0) {
     const bg = targetCtx.createRadialGradient(w * 0.5, h * 0.45, w * 0.04, w * 0.5, h * 0.5, w * 0.65);
@@ -558,6 +921,10 @@ function rebuildGrid() {
         voidInk: 0,
         boltGlow: 0,
         consumed: false,
+        bhR: 0,
+        bhTheta: 0,
+        bhPlane: 0,
+        bhFront: 0,
         sand: 1,
         seed: (Math.sin(idx * 12.9898) * 43758.5453) % 1,
         pinned: r === 0
@@ -720,6 +1087,8 @@ function calmPhysics() {
     cell.voidInk = 0;
     cell.boltGlow = 0;
     cell.consumed = false;
+    cell.bhPlane = 0;
+    cell.bhFront = 0;
     cell.sand = 1;
   }
   shockwaves = [];
@@ -731,6 +1100,8 @@ function calmPhysics() {
   lightningBolts = [];
   kaleidoBlend = 0;
   kaleidoZoom = 1.0;
+  kaleidoLogZoom = 0;
+  kaleidoZoomVel = 0.0035;
   kaleidoCenter.x = -1;
   kaleidoCenter.y = -1;
   resetBlackHoleUI();
@@ -748,18 +1119,47 @@ function calmPhysics() {
 
 // ── Incompressible 2D Fluid Solver ────────────────────────
 function resetBlackHoleUI() {
-  blackHole.power = 0;
-  blackHole.shrink = 1;
-  blackHole.phase = 'active';
-  blackHole.darkTimer = 0;
+  blackHole.mass = 0;
+  blackHole.implode = 1;
+  blackHole.rebirth = 1;
+  blackHole.voidTimer = 0;
+  blackHole.phase = 'idle';
+  if (gl) gl.clearColor(0.027, 0.035, 0.055, 1.0);
   if (topBar) {
+    topBar._bhTx = 0;
+    topBar._bhTy = 0;
     topBar.style.transform = '';
     topBar.style.opacity = '';
+    topBar.style.filter = '';
   }
   if (studioPanel) {
+    studioPanel._bhTx = 0;
+    studioPanel._bhTy = 0;
     studioPanel.style.transform = '';
     studioPanel.style.opacity = '';
+    studioPanel.style.filter = '';
   }
+}
+
+function igniteBlackHole(x, y) {
+  blackHole.x = x;
+  blackHole.y = y;
+  blackHole.mass = 0.04;
+  blackHole.implode = 1;
+  blackHole.phase = 'devour';
+  if (gl) gl.clearColor(0.008, 0.01, 0.016, 1.0);
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    const dx = cell.x - x;
+    const dy = cell.y - y;
+    cell.bhR = Math.hypot(dx, dy) + 0.5;
+    cell.bhTheta = Math.atan2(dy, dx);
+    cell.bhPlane = 0;
+    cell.bhFront = 0;
+    cell.consumed = false;
+    cell.heat = 0;
+  }
+  playPlink(95);
 }
 
 function setBnd(b, x) {
@@ -1194,10 +1594,10 @@ function injectPointerInteraction() {
     }
   } else if (state.mode === 'kaleidoscope') {
     if (pointer.down || speed > 1.2) {
-      kaleidoBlend = Math.min(1.0, kaleidoBlend + (pointer.down ? 0.025 : 0.015));
-      kaleidoSpin += Math.max(-0.04, Math.min(0.04, pointer.vx * 0.0014 * state.force));
-      // Vertical slide zooms in/out dynamically
-      kaleidoZoom = Math.max(0.42, Math.min(2.4, kaleidoZoom - pointer.vy * 0.008 * state.force));
+      kaleidoBlend = Math.min(1.0, kaleidoBlend + (pointer.down ? 0.03 : 0.018));
+      // Horizontal slide spins, vertical slide flings the zoom tunnel in/out
+      kaleidoSpin += Math.max(-0.05, Math.min(0.05, pointer.vx * 0.0016 * state.force));
+      kaleidoZoomVel = Math.max(-0.06, Math.min(0.06, kaleidoZoomVel - pointer.vy * 0.00045 * state.force));
     }
   } else if (state.mode === 'sand') {
     if (pointer.down || speed > 1.5) {
@@ -1777,93 +2177,226 @@ function stepPhysics(time, dtScale) {
       cells[i].y = cells[i].homeY;
     }
   } else if (state.mode === 'lens') {
-    const cx = blackHole.x >= 0 ? blackHole.x : state.width * 0.5;
-    const cy = blackHole.y >= 0 ? blackHole.y : state.height * 0.5;
+    const shadowR = 26 * state.force;
 
-    if (blackHole.phase === 'active') {
-      if (pointer.down) {
-        blackHole.x = pointer.x;
-        blackHole.y = pointer.y;
-        blackHole.power = Math.min(1.0, blackHole.power + 0.0075 * state.force * dtScale);
-      } else {
-        blackHole.power = Math.max(0, blackHole.power - 0.004 * dtScale);
-      }
-
-      const horizonR = (18 + blackHole.power * 75) * state.force;
-      const pullR = Math.max(240, Math.hypot(state.width, state.height) * (0.35 + blackHole.power * 0.85));
+    if (blackHole.phase === 'idle') {
+      // Stage 1: Pure Relativistic Gravitational Lensing + Kerr Frame-Dragging on Hover
+      const hasPtr = pointer.x >= 0;
+      const lx = pointer.x;
+      const ly = pointer.y;
+      const rE = 46 * state.force;
+      const hoverShadow = 19 * state.force;
 
       for (let i = 0; i < cells.length; i++) {
         const cell = cells[i];
-        if (cell.consumed) continue;
-        const dx = cx - cell.x;
-        const dy = cy - cell.y;
+        cell.consumed = false;
+        cell.bhPlane = 0;
+        cell.bhFront = 0;
+        if (!hasPtr) {
+          cell.x += (cell.homeX - cell.x) * 0.18 * dtScale;
+          cell.y += (cell.homeY - cell.y) * 0.18 * dtScale;
+          cell.heat = 0;
+          continue;
+        }
+        const dx = cell.homeX - lx;
+        const dy = cell.homeY - ly;
         const d = Math.hypot(dx, dy);
-
-        if (d < horizonR) {
-          cell.consumed = true;
-          cell.heat = -1;
-        } else if (d < pullR) {
-          const t = 1 - (d - horizonR) / (pullR - horizonR);
-          const nx = dx / d;
-          const ny = dy / d;
-          const grav = (0.45 + Math.pow(t, 1.6) * 4.5 + blackHole.power * 4.2) * state.force;
-          const swirl = (0.6 + Math.pow(t, 1.4) * 3.8) * state.force;
-          const spring = pointer.down ? 0.002 : Math.max(0.005, 0.06 * (1 - blackHole.power));
-          cell.vx = cell.vx * 0.89 + (nx * grav - ny * swirl) * dtScale + (cell.homeX - cell.x) * spring * dtScale;
-          cell.vy = cell.vy * 0.89 + (ny * grav + nx * swirl) * dtScale + (cell.homeY - cell.y) * spring * dtScale;
-          cell.x += cell.vx * dtScale;
-          cell.y += cell.vy * dtScale;
-          cell.heat = Math.pow(t, 1.6) * (0.7 + blackHole.power * 0.8);
-        }
-      }
-
-      // Suck the top bar & studio panel into the black hole!
-      const uiPull = Math.max(0, Math.min(1, (blackHole.power - 0.22) / 0.68));
-      if (topBar) {
-        if (uiPull > 0.01) {
-          const rect = topBar.getBoundingClientRect();
-          const tx = (cx - (rect.left + rect.width * 0.5)) * uiPull;
-          const ty = (cy - (rect.top + rect.height * 0.5)) * uiPull;
-          topBar.style.transform = `translate(${tx}px, ${ty}px) scale(${1 - uiPull * 0.92}) rotate(${uiPull * 140}deg)`;
-          topBar.style.opacity = String(1 - uiPull);
+        if (d < hoverShadow * 0.72) {
+          cell.heat = -1; // inside event horizon shadow
+          cell.x = cell.homeX;
+          cell.y = cell.homeY;
+        } else if (d < rE * 3.8) {
+          // Real Schwarzschild Einstein deflection + subtle Kerr spin twist
+          const rLensed = 0.5 * (d + Math.sqrt(d * d + 4 * rE * rE));
+          const twist = (rE * 0.55) / (d + 14);
+          const ang = Math.atan2(dy, dx) + twist;
+          const tx = lx + Math.cos(ang) * rLensed;
+          const ty = ly + Math.sin(ang) * rLensed;
+          cell.x += (tx - cell.x) * 0.32 * dtScale;
+          cell.y += (ty - cell.y) * 0.32 * dtScale;
+          const ringProx = Math.max(0, 1 - Math.abs(rLensed - rE * 1.06) / (rE * 0.85));
+          cell.heat = ringProx * ringProx * 0.95;
         } else {
-          topBar.style.transform = '';
-          topBar.style.opacity = '';
+          cell.x += (cell.homeX - cell.x) * 0.22 * dtScale;
+          cell.y += (cell.homeY - cell.y) * 0.22 * dtScale;
+          cell.heat = 0;
         }
       }
+    } else if (blackHole.phase === 'devour') {
+      // Stage 2: 3D Relativistic Gargantua Accretion Disk & Total Collapse
+      if (pointer.down && pointer.x >= 0) {
+        blackHole.x += (pointer.x - blackHole.x) * 0.14 * dtScale;
+        blackHole.y += (pointer.y - blackHole.y) * 0.14 * dtScale;
+      }
+      const cx = blackHole.x;
+      const cy = blackHole.y;
+
+      blackHole.mass += (0.0038 + Math.min(1.2, blackHole.mass) * 0.0085) * state.force * dtScale;
+      const maxDiag = Math.hypot(state.width, state.height);
+      const captureWave = shadowR * 2.4 + Math.pow(Math.min(1.5, blackHole.mass), 1.2) * maxDiag * 1.1;
+
+      let aliveCount = 0;
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        if (cell.consumed) continue;
+
+        // Smooth capture from flat 2D image into 3D tilted accretion disk
+        if (cell.bhR < captureWave) {
+          const capRate = (0.022 + Math.min(1.5, blackHole.mass) * 0.038) * dtScale;
+          cell.bhPlane = Math.min(1, cell.bhPlane + capRate);
+        }
+
+        if (cell.bhPlane > 0.005) {
+          const effR = Math.max(shadowR * 0.9, cell.bhR);
+          // Keplerian differential angular velocity (inner disk spins dramatically faster)
+          const omega = (0.028 + 2.5 / Math.pow(effR, 0.68)) * state.force * (0.4 + 0.6 * cell.bhPlane);
+          cell.bhTheta += omega * dtScale;
+
+          // Relativistic radial infall accelerating near ISCO / photon sphere
+          const infall = (0.5 + blackHole.mass * 4.6 + 48 / Math.pow(effR, 0.75)) * state.force * cell.bhPlane;
+          cell.bhR -= infall * dtScale;
+
+          if (cell.bhR <= shadowR * 0.94) {
+            cell.consumed = true;
+            cell.heat = -1;
+            continue;
+          }
+
+          // 3D Gargantua Projection + General-Relativistic Light Bending (continuous at limbs!)
+          const cosT = Math.cos(cell.bhTheta);
+          const sinT = Math.sin(cell.bhTheta);
+          const diskX = cell.bhR * cosT;
+          let diskY;
+
+          if (sinT >= 0) {
+            // Foreground equatorial disk slicing across the front of the black shadow
+            diskY = cell.bhR * sinT * 0.19;
+            cell.bhFront = cell.bhPlane > 0.55 ? 1 : 0;
+          } else {
+            // Far-side disk gravitationally lensed into upper & lower photon arches around shadow
+            const behind = -sinT;
+            const archR = shadowR * 1.07 + Math.max(0, cell.bhR - shadowR) * 0.34;
+            const signY = cell.seed >= 0 ? -1 : 1;
+            diskY = signY * behind * archR;
+            cell.bhFront = 0;
+          }
+
+          // Subtle -4 deg monumental framing angle (no wobble or pulsation)
+          const rotX = diskX * 0.997 - diskY * 0.07;
+          const rotY = diskX * 0.07 + diskY * 0.997;
+
+          const ease = cell.bhPlane * cell.bhPlane * (3 - 2 * cell.bhPlane);
+          cell.x = cell.homeX * (1 - ease) + (cx + rotX) * ease;
+          cell.y = cell.homeY * (1 - ease) + (cy + rotY) * ease;
+
+          // Relativistic Doppler beaming (approaching left side blazing white-gold, receding right warm amber)
+          const prox = Math.max(0, Math.min(1, 1 - (cell.bhR - shadowR) / (shadowR * 5.5)));
+          const doppler = 1.0 - cosT * 0.48;
+          cell.heat = cell.bhPlane * (0.18 + Math.pow(prox, 1.45) * 1.35) * doppler;
+        }
+        aliveCount++;
+      }
+
+      // Sleek gravitational UI collapse (radial warp + blur into singularity, zero cartoon spin)
+      const uiProgress = Math.max(0, Math.min(1, (blackHole.mass - 0.65) / 1.15));
+      const uiPull = uiProgress * uiProgress * uiProgress;
+      const applyUiCollapse = (el) => {
+        if (!el) return;
+        if (uiPull > 0.005) {
+          const rect = el.getBoundingClientRect();
+          const ox = rect.left + rect.width * 0.5 - (el._bhTx || 0);
+          const oy = rect.top + rect.height * 0.5 - (el._bhTy || 0);
+          const tx = (cx - ox) * uiPull;
+          const ty = (cy - oy) * uiPull;
+          el._bhTx = tx;
+          el._bhTy = ty;
+          el.style.transform = `translate(${tx}px, ${ty}px) scale(${1 - uiPull * 0.96})`;
+          el.style.filter = `blur(${(uiPull * 7).toFixed(1)}px)`;
+          el.style.opacity = String(Math.max(0, 1 - uiPull * 1.05));
+        } else {
+          el._bhTx = 0;
+          el._bhTy = 0;
+          el.style.transform = '';
+          el.style.filter = '';
+          el.style.opacity = '';
+        }
+      };
+      applyUiCollapse(topBar);
       if (studioPanel && !studioPanel.classList.contains('collapsed')) {
-        if (uiPull > 0.01) {
-          const rect = studioPanel.getBoundingClientRect();
-          const tx = (cx - (rect.left + rect.width * 0.5)) * uiPull;
-          const ty = (cy - (rect.top + rect.height * 0.5)) * uiPull;
-          studioPanel.style.transform = `translate(${tx}px, ${ty}px) scale(${1 - uiPull * 0.92}) rotate(${-uiPull * 160}deg)`;
-          studioPanel.style.opacity = String(1 - uiPull);
-        } else {
-          studioPanel.style.transform = '';
-          studioPanel.style.opacity = '';
-        }
+        applyUiCollapse(studioPanel);
       }
 
-      if (blackHole.power >= 0.99) {
-        blackHole.phase = 'shrinking';
-        blackHole.shrink = 1.0;
+      if (aliveCount === 0 || blackHole.mass >= 3.2) {
         for (let i = 0; i < cells.length; i++) cells[i].consumed = true;
+        if (topBar) topBar.style.opacity = '0';
+        if (studioPanel && !studioPanel.classList.contains('collapsed')) studioPanel.style.opacity = '0';
+        if (gl) gl.clearColor(0, 0, 0, 1);
+        blackHole.phase = 'implode';
+        blackHole.implode = 1.0;
+        playPlink(180);
       }
-    } else if (blackHole.phase === 'shrinking') {
-      blackHole.shrink = Math.max(0, blackHole.shrink - 0.032 * dtScale);
-      if (blackHole.shrink <= 0) {
-        blackHole.phase = 'dark';
-        blackHole.darkTimer = 0;
+    } else if (blackHole.phase === 'implode') {
+      // Stage 3: Dying photon ring contracts to a single pinpoint and vanishes
+      blackHole.implode = Math.max(0, blackHole.implode - 0.042 * dtScale);
+      if (blackHole.implode <= 0) {
+        blackHole.phase = 'void';
+        blackHole.voidTimer = 0;
       }
-    } else if (blackHole.phase === 'dark') {
-      blackHole.darkTimer += dtScale;
-      if (blackHole.darkTimer > 95) {
-        calmPhysics();
+    } else if (blackHole.phase === 'void') {
+      // Stage 4: Total pitch-black silence
+      blackHole.voidTimer += dtScale;
+      if (blackHole.voidTimer > 88) {
+        blackHole.phase = 'rebirth';
+        blackHole.rebirth = 0;
+        if (gl) gl.clearColor(0.027, 0.035, 0.055, 1.0);
+        for (let i = 0; i < cells.length; i++) {
+          const cell = cells[i];
+          cell.consumed = false;
+          cell.bhPlane = 0;
+          cell.bhFront = 0;
+          cell.heat = 0;
+          cell.x = cell.homeX;
+          cell.y = cell.homeY;
+        }
+        if (topBar) {
+          topBar._bhTx = 0;
+          topBar._bhTy = 0;
+          topBar.style.transform = '';
+          topBar.style.filter = '';
+          topBar.style.opacity = '0';
+        }
+        if (studioPanel) {
+          studioPanel._bhTx = 0;
+          studioPanel._bhTy = 0;
+          studioPanel.style.transform = '';
+          studioPanel.style.filter = '';
+          if (!studioPanel.classList.contains('collapsed')) studioPanel.style.opacity = '0';
+        }
+      }
+    } else if (blackHole.phase === 'rebirth') {
+      // Stage 5: Smooth materialization back from darkness
+      blackHole.rebirth = Math.min(1, blackHole.rebirth + 0.024 * dtScale);
+      const op = String(blackHole.rebirth);
+      if (topBar) topBar.style.opacity = op;
+      if (studioPanel && !studioPanel.classList.contains('collapsed')) studioPanel.style.opacity = op;
+      if (blackHole.rebirth >= 1) {
+        resetBlackHoleUI();
       }
     }
   } else if (state.mode === 'kaleidoscope') {
-    kaleidoSpin = kaleidoSpin * Math.pow(0.96, dtScale) + 0.004 * (1 - Math.pow(0.96, dtScale));
+    kaleidoTime += dtScale;
+    kaleidoSpin = kaleidoSpin * Math.pow(0.97, dtScale) + 0.006 * (1 - Math.pow(0.97, dtScale));
     kaleidoAngle += kaleidoSpin * kaleidoBlend * state.force * dtScale;
+
+    // Endless zoom journey: drifts in & out, bounces softly at the limits, keeps its momentum from flings
+    if (kaleidoBlend > 0.01) {
+      kaleidoLogZoom += kaleidoZoomVel * dtScale;
+      if (kaleidoLogZoom > 1.7) { kaleidoLogZoom = 1.7; kaleidoZoomVel = -Math.abs(kaleidoZoomVel); }
+      if (kaleidoLogZoom < -1.6) { kaleidoLogZoom = -1.6; kaleidoZoomVel = Math.abs(kaleidoZoomVel); }
+      const idleDrift = 0.0035 * (kaleidoZoomVel >= 0 ? 1 : -1);
+      kaleidoZoomVel += (idleDrift - kaleidoZoomVel) * 0.03 * dtScale;
+      kaleidoZoom = Math.exp(kaleidoLogZoom);
+    }
     for (let i = 0; i < cells.length; i++) {
       cells[i].x = cells[i].homeX;
       cells[i].y = cells[i].homeY;
@@ -2019,36 +2552,83 @@ function renderFrame(time) {
       } else if (state.mode === 'lens') {
         if (cell.consumed || cell.heat < 0) {
           rCol = 0; gCol = 0; bCol = 0; lum = 0;
-        } else if (cell.heat > 0.05) {
+        } else if (blackHole.phase === 'devour') {
+          // 3D depth occlusion: shadow sphere blocks background cells, while foreground disk passes in front!
+          const shadowR = 26 * state.force;
+          const distToCenter = Math.hypot(drawX - blackHole.x, drawY - blackHole.y);
+          if (distToCenter < shadowR && cell.bhFront < 0.5) {
+            rCol = 0; gCol = 0; bCol = 0; lum = 0;
+          } else if (cell.heat > 0.03) {
+            // Relativistic plasma palette: warm amber outer disk -> searing white-gold inner photon sphere
+            const e = cell.heat;
+            const hot = Math.max(0, e - 0.75);
+            rCol = Math.min(2.4, rCol * (1 - Math.min(0.7, e * 0.5)) + e * 1.35 + hot * 0.7);
+            gCol = Math.min(2.3, gCol * (1 - Math.min(0.7, e * 0.5)) + e * 0.88 + hot * 0.9);
+            bCol = Math.min(2.2, bCol * (1 - Math.min(0.7, e * 0.5)) + e * 0.35 + hot * 1.1);
+            lum = Math.min(1, lum + e * 0.55);
+          }
+        } else if (blackHole.phase === 'rebirth') {
+          const rb = blackHole.rebirth * blackHole.rebirth;
+          rCol *= rb;
+          gCol *= rb;
+          bCol *= rb;
+          lum *= rb;
+        } else if (cell.heat > 0.04) {
+          // Hover Einstein ring highlight
           const e = cell.heat;
-          rCol = Math.min(2.2, rCol * (1 + e * 1.1) + 0.35 * e);
-          gCol = Math.min(2.2, gCol * (1 + e * 1.1) + 0.45 * e);
-          bCol = Math.min(2.3, bCol * (1 + e * 1.1) + 0.65 * e);
-          lum = Math.min(1, lum + e * 0.45);
+          rCol = Math.min(2.1, rCol * (1 + e * 0.8) + 0.45 * e);
+          gCol = Math.min(2.0, gCol * (1 + e * 0.7) + 0.35 * e);
+          bCol = Math.min(1.9, bCol * (1 + e * 0.6) + 0.2 * e);
+          lum = Math.min(1, lum + e * 0.4);
         }
       } else if (state.mode === 'kaleidoscope' && kaleidoBlend > 0.005) {
         const cx = kaleidoCenter.x >= 0 ? kaleidoCenter.x : gridStartX + gridPixelW * 0.5;
         const cy = kaleidoCenter.y >= 0 ? kaleidoCenter.y : gridStartY + gridPixelH * 0.5;
         const dx = cell.homeX - cx;
         const dy = cell.homeY - cy;
-        const dist = Math.hypot(dx, dy) / kaleidoZoom;
+        const distPx = Math.hypot(dx, dy);
+        const dist = distPx / kaleidoZoom;
         const origAng = Math.atan2(dy, dx);
-        let foldAng = origAng + kaleidoAngle;
+
+        // Breathing swirl twist: the further from the center, the more the pattern spirals
+        const twist = Math.sin(kaleidoTime * 0.012) * 0.0062 * distPx * kaleidoBlend;
+        let foldAng = origAng + kaleidoAngle + twist;
         const sector = (Math.PI * 2) / kaleidoSectors;
         foldAng = ((foldAng % sector) + sector) % sector;
         if (foldAng > sector * 0.5) foldAng = sector - foldAng;
 
-        // Progressive morph from full image (kaleidoBlend=0) to dynamic mandala (1)
+        // Progressive morph from full image (kaleidoBlend=0) to infinite mirror-tiled mandala (1)
         const ang = origAng + (foldAng - origAng) * kaleidoBlend;
         const sx = cx + Math.cos(ang) * dist;
         const sy = cy + Math.sin(ang) * dist;
-        const sc = Math.max(0, Math.min(cols - 1, Math.round((sx - gridStartX) / (state.cellSize * 0.66))));
-        const sr = Math.max(0, Math.min(rows - 1, Math.round((sy - gridStartY) / state.cellSize)));
+        const rawC = Math.round((sx - gridStartX) / (state.cellSize * 0.66));
+        const rawR = Math.round((sy - gridStartY) / state.cellSize);
+
+        const pC = Math.max(1, (cols - 1) * 2);
+        const pR = Math.max(1, (rows - 1) * 2);
+        let mC = ((rawC % pC) + pC) % pC;
+        let mR = ((rawR % pR) + pR) % pR;
+        const sc = mC >= cols ? pC - mC : mC;
+        const sr = mR >= rows ? pR - mR : mR;
+
         const src = cells[sr * cols + sc];
         rCol = rCol * (1 - kaleidoBlend) + src.r * kaleidoBlend;
         gCol = gCol * (1 - kaleidoBlend) + src.g * kaleidoBlend;
         bCol = bCol * (1 - kaleidoBlend) + src.b * kaleidoBlend;
         lum = lum * (1 - kaleidoBlend) + src.lum * kaleidoBlend;
+
+        // Psychedelic hue waves rolling outward + pulsing brightness rings
+        const wave = distPx * 0.021 - kaleidoTime * 0.045;
+        const hueAmt = 0.34 * kaleidoBlend;
+        rCol = Math.min(2.2, Math.max(0, rCol * (1 + hueAmt * Math.sin(wave))));
+        gCol = Math.min(2.2, Math.max(0, gCol * (1 + hueAmt * Math.sin(wave + 2.094))));
+        bCol = Math.min(2.2, Math.max(0, bCol * (1 + hueAmt * Math.sin(wave + 4.188))));
+        const ring = 0.5 + 0.5 * Math.sin(distPx * 0.055 - kaleidoTime * 0.09);
+        lum = Math.min(1, lum * (1 + 0.28 * ring * kaleidoBlend));
+        const glow = 1 + 0.35 * ring * kaleidoBlend;
+        rCol *= glow;
+        gCol *= glow;
+        bCol *= glow;
       }
 
       let charIdx = -1;
@@ -2173,19 +2753,15 @@ function renderHud(time) {
     hudCtx.restore();
   }
 
-  if (state.mode === 'lens' && blackHole.phase !== 'dark') {
-    const cx = blackHole.x >= 0 ? blackHole.x : state.width * 0.5;
-    const cy = blackHole.y >= 0 ? blackHole.y : state.height * 0.5;
-    const r = (18 + blackHole.power * 75) * state.force * blackHole.shrink;
-    if (r > 0.5) {
+  if (state.mode === 'lens' && blackHole.phase === 'implode') {
+    // Only during the final 0.4s Hawking collapse: a dying pinpoint of light shrinking into pure void
+    const r = 26 * state.force * blackHole.implode * blackHole.implode;
+    if (r > 0.3) {
       hudCtx.save();
-      hudCtx.fillStyle = '#000000';
+      hudCtx.strokeStyle = `rgba(255, 236, 195, ${blackHole.implode * 0.85})`;
+      hudCtx.lineWidth = Math.max(0.8, 1.8 * blackHole.implode);
       hudCtx.beginPath();
-      hudCtx.arc(cx, cy, r, 0, Math.PI * 2);
-      hudCtx.fill();
-
-      hudCtx.strokeStyle = `rgba(251, 191, 36, ${0.4 + blackHole.power * 0.5})`;
-      hudCtx.lineWidth = 2.5 * blackHole.shrink;
+      hudCtx.arc(blackHole.x, blackHole.y, r, 0, Math.PI * 2);
       hudCtx.stroke();
       hudCtx.restore();
     }
@@ -2500,18 +3076,20 @@ canvas.addEventListener('pointerdown', (e) => {
     spawnLightningBolt(e.clientX, e.clientY);
     spawnLightningBolt(e.clientX, e.clientY);
   } else if (state.mode === 'kaleidoscope') {
-    // Every press picks a new focal center and symmetry fold count
+    // Every tap: new center, new symmetry, and a random fling of spin + zoom for a fresh pattern
     kaleidoCenter.x = e.clientX;
     kaleidoCenter.y = e.clientY;
-    const choices = [6, 8, 10, 12];
-    kaleidoSectors = choices[Math.floor(Math.abs(Math.sin(e.clientX * 0.03 + e.clientY * 0.02)) * choices.length)];
-    kaleidoBlend = Math.max(0.15, kaleidoBlend);
+    const choices = [5, 6, 7, 8, 9, 10, 12, 16];
+    kaleidoSectors = choices[Math.floor(Math.random() * choices.length)];
+    kaleidoSpin += (Math.random() < 0.5 ? -1 : 1) * (0.03 + Math.random() * 0.05);
+    kaleidoZoomVel = (Math.random() < 0.5 ? -1 : 1) * (0.018 + Math.random() * 0.03);
+    kaleidoBlend = Math.max(0.35, kaleidoBlend);
+    playPlink(380 + kaleidoSectors * 22);
   } else if (state.mode === 'lens') {
-    if (blackHole.phase === 'dark') {
+    if (blackHole.phase === 'void') {
       calmPhysics();
-    } else {
-      blackHole.x = e.clientX;
-      blackHole.y = e.clientY;
+    } else if (blackHole.phase === 'idle') {
+      igniteBlackHole(e.clientX, e.clientY);
     }
   } else if (state.mode === 'pinball') {
     pinball.aiming = true;
@@ -2591,10 +3169,9 @@ uploadInput.addEventListener('change', (e) => {
 presetBtn.addEventListener('click', () => {
   stopWebcam();
   state.sourceType = 'preset';
-  state.presetIndex = (state.presetIndex + 1) % 3;
+  state.presetIndex = (state.presetIndex + 1) % PRESET_NAMES.length;
   rebuildGrid();
-  const names = ['Cosmic Nebula', 'Sacred Mandala', 'Sunset Peaks'];
-  showToast(`Artwork: ${names[state.presetIndex]}`);
+  showToast(`Artwork: ${PRESET_NAMES[state.presetIndex]}`);
 });
 
 webcamBtn.addEventListener('click', toggleWebcam);
